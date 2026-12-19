@@ -1,0 +1,29 @@
+{
+  "name": "remotebox",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "bun run --cwd packages/daemon dev",
+    "build": "mkdir -p dist && bun compile --trim packages/daemon/src/main.ts --outfile dist/remotebox-daemon",
+    "start": "./dist/remotebox-daemon",
+    "typecheck": "bun check --no-script -p packages/daemon/tsconfig.json && bun check --no-script -p apps/router/tsconfig.json && bun check --no-script -p apps/executor/tsconfig.json && bun check --no-script -p tsconfig.infra.json",
+    "lint": "bun lint --no-script && effect-tsgo diagnostics --project tsconfig.infra.json && effect-tsgo diagnostics --project packages/daemon/tsconfig.json",
+    "infra:plan": "bunx alchemy plan --stage prod",
+    "infra:deploy": "bunx alchemy deploy --stage prod",
+    "infra:destroy": "bunx alchemy destroy --stage prod"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@effect/platform-node": "^4.2.1",
+    "@effect/tsgo": "^0.78.0",
+    "@types/bun": "latest",
+    "@types/node": "^26.6.12",
+    "alchemy": "2.0.0-beta.88",
+    "effect": "^4.2.1",
+    "typescript": "7.1.1-rc"
+  }
+}

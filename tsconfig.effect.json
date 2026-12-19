@@ -1,0 +1,73 @@
+{
+  "compilerOptions": {
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "namespaceImportPackages": ["effect", "@effect/*"],
+        "allowedDuplicatedPackages": ["effect"],
+        "diagnosticSeverity": {
+          "globalTimers": "error",
+          "globalTimersInEffect": "error",
+          "globalDate": "error",
+          "globalDateInEffect": "error",
+          "newPromise": "error",
+          "globalFetch": "error",
+          "globalFetchInEffect": "error",
+          "globalRandom": "error",
+          "globalRandomInEffect": "error",
+          "extendsNativeError": "error",
+          "tryCatchInEffectGen": "error",
+          "runEffectInsideEffect": "error",
+          "unknownInEffectCatch": "error",
+          "globalErrorInEffectCatch": "error",
+          "globalErrorInEffectFailure": "error",
+          "unsafeEffectTypeAssertion": "error",
+          "classSelfMismatch": "error",
+          "duplicatePackage": "error",
+          "effectFnImplicitAny": "error",
+          "errorPayloadShadowsName": "error",
+          "experimentalApiUsage": "error",
+          "floatingEffect": "error",
+          "genericEffectServices": "error",
+          "missingEffectContext": "error",
+          "missingEffectError": "error",
+          "missingLayerContext": "error",
+          "missingReturnYieldStar": "error",
+          "missingStarInYieldEffectGen": "error",
+          "nonObjectEffectServiceType": "error",
+          "obsoleteMatchImport": "error",
+          "obsoleteSchemaImport": "error",
+          "outdatedApi": "error",
+          "overriddenSchemaConstructor": "error",
+          "promiseInEffectSuccess": "error",
+          "schemaClassMissingBrand": "error",
+          "schemaClassObjectLiteral": "error",
+          "schemaLiteralNonFinite": "error",
+          "schemaOpaqueInstanceMember": "error",
+          "catchToIgnore": "warning",
+          "raceFirstWithSleepToTimeout": "warning",
+          "unnecessaryFailYieldableError": "warning",
+          "flatMapToMap": "warning",
+          "multipleEffectProvide": "warning",
+          "globalConsole": "warning",
+          "unstableApiUsage": "off",
+          "asyncFunction": "off"
+        },
+        "overrides": [
+          {
+            "include": ["apps/executor/**/*.ts", "apps/router/**/*.ts"],
+            "options": {
+              "diagnosticSeverity": {
+                "globalDate": "off",
+                "globalTimers": "off",
+                "globalFetch": "off",
+                "newPromise": "off",
+                "globalConsole": "off"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

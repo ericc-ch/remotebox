@@ -1,0 +1,12 @@
+[Unit]
+Description=Remotebox local Effect daemon
+
+[Service]
+WorkingDirectory=%h/projects/remotebox
+EnvironmentFile=%h/.config/remotebox/daemon.env
+ExecStart=%h/projects/remotebox/dist/remotebox-daemon
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=default.target
