@@ -58,7 +58,7 @@ export default Alchemy.Stack(
     });
 
     const rawConfig = yield* fs.readFileString(configPath).pipe(Effect.orDie);
-    const cfg = yield* Schema.decodeUnknownEffect(RemoteboxConfigFromJson)(
+    const cfg = yield* Schema.decodeEffect(RemoteboxConfigFromJson)(
       rawConfig,
     ).pipe(Effect.orDie);
 
