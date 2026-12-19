@@ -16,9 +16,7 @@ import {
 } from "apps";
 import type { Infer, MutationContext, QueryContext } from "apps";
 import { approveJobAction, approveShellExec } from "./approval.js";
-
-const REMOTEBOX_URL = "https://remotebox.ericc.ch";
-const DEFAULT_NODE = "gl503ge";
+import { REMOTEBOX_HOST, REMOTEBOX_URL } from "./config.js";
 const VALID_ACTIONS = new Set(["status", "tail", "stdin", "eof", "kill"]);
 const VALID_SIGNALS = new Set(["SIGTERM", "SIGKILL", "SIGINT"]);
 
@@ -43,7 +41,7 @@ const nodeListSchema = object({
 
 const remotebox = defineProvider({
   name: "Remotebox",
-  hosts: ["remotebox.ericc.ch"],
+  hosts: [REMOTEBOX_HOST],
   auth: {
     oauth: oauth2({
       discover: REMOTEBOX_URL,
@@ -151,13 +149,10 @@ function jsonHeaders(ctx: QCtx | MCtx): Record<string, string> {
   };
 }
 
-function resolveNode(node: string | undefined): string {
-  return node !== undefined && node.length > 0 ? node : DEFAULT_NODE;
-}
-
 function nodeUrl(node: string | undefined, path: string): string {
-  const target = resolveNode(node);
-  return `${REMOTEBOX_URL}/nodes/${encodeURIComponent(target)}${path}`;
+  return node !== undefined && node.length > 0
+    ? `${REMOTEBOX_URL}/nodes/${encodeURIComponent(node)}${path}`
+    : `${REMOTEBOX_URL}${path}`;
 }
 
 const nodesTool = query(
@@ -179,11 +174,11 @@ const nodesTool = query(
 const execTool = mutation(
   {
     description:
-      "Run a bash command on a remotebox machine (defaults to gl503ge). Waits up to waitMs (default 15000, max 60000) and automatically detaches into a tracked background job if still running, or detaches immediately when background is true.",
+      "Run a bash command on a remotebox machine (defaults to the router default node). Waits up to waitMs (default 15000, max 60000) and automatically detaches into a tracked background job if still running, or detaches immediately when background is true.",
     input: object({
       node: string({
         minLength: 1,
-        description: `Target machine name (e.g. "gl503ge", "hp240g5"). Defaults to "${DEFAULT_NODE}".`,
+        description: "Optional target machine name from shell.nodes. Omit to use the default node.",
       }).optional(),
       command: string({
         minLength: 1,
@@ -225,7 +220,7 @@ const jobTool = mutation(
     input: object({
       node: string({
         minLength: 1,
-        description: `Target machine name (defaults to "${DEFAULT_NODE}").`,
+        description: "Optional target machine name from shell.nodes. Omit to use the default node.",
       }).optional(),
       jobId: string({
         minLength: 1,
@@ -296,7 +291,7 @@ const jobsTool = query(
     input: object({
       node: string({
         minLength: 1,
-        description: `Target machine name (defaults to "${DEFAULT_NODE}").`,
+        description: "Optional target machine name from shell.nodes. Omit to use the default node.",
       }).optional(),
     }),
     output: jobListSchema,
@@ -317,7 +312,7 @@ const readMediaTool = query(
     input: object({
       node: string({
         minLength: 1,
-        description: `Target machine name (defaults to "${DEFAULT_NODE}").`,
+        description: "Optional target machine name from shell.nodes. Omit to use the default node.",
       }).optional(),
       path: string({
         minLength: 1,
@@ -363,7 +358,7 @@ const mintDownloadTool = mutation(
     input: object({
       node: string({
         minLength: 1,
-        description: `Target machine name (defaults to "${DEFAULT_NODE}").`,
+        description: "Optional target machine name from shell.nodes. Omit to use the default node.",
       }).optional(),
       path: string({
         minLength: 1,
@@ -376,7 +371,7 @@ const mintDownloadTool = mutation(
     output: mintDownloadOutputSchema,
   },
   async (ctx: MCtx, { node, ...body }) => {
-    const target = resolveNode(node);
+    const target = node !== undefined && node.length > 0 ? node : undefined;
     const response = await ctx.fetch(nodeUrl(target, "/downloads"), {
       method: "POST",
       headers: jsonHeaders(ctx),
@@ -384,8 +379,11 @@ const mintDownloadTool = mutation(
     });
     const minted = await decodeJson(response, daemonDownloadSchema);
     return {
-      url: `${REMOTEBOX_URL}/dl/${encodeURIComponent(target)}/${minted.token}`,
-      node: target,
+      url:
+        target !== undefined
+          ? `${REMOTEBOX_URL}/dl/${encodeURIComponent(target)}/${minted.token}`
+          : `${REMOTEBOX_URL}/dl/${minted.token}`,
+      node: target ?? "default",
       path: minted.path,
       filename: minted.filename,
       mimeType: minted.mimeType,
@@ -402,7 +400,7 @@ const healthTool = query(
     input: object({
       node: string({
         minLength: 1,
-        description: `Target machine name (defaults to "${DEFAULT_NODE}").`,
+        description: "Optional target machine name from shell.nodes. Omit to use the default node.",
       }).optional(),
     }),
     output: healthSchema,
@@ -433,7 +431,7 @@ export default defineApp(requirements, {
         description:
           "Multi-machine bash, async job, media, and one-time file download bridge to your personal Linux machines.",
         instructions:
-          "Read the packaged `remotebox` skill before running commands. Call `shell.nodes` to see online machines, and pass `node` (e.g. `gl503ge`, `hp240g5`) when targeting a non-default box.",
+          "Read the packaged `remotebox` skill before running commands. Call `shell.nodes` to see online machines, and pass `node` when targeting a non-default box.",
       },
     ),
   }),

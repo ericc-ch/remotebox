@@ -1,0 +1,9 @@
+{
+  "zone": "example.com",
+  "ownerEmail": "you@example.com",
+  "defaultNode": "desktop",
+  "nodes": {
+    "desktop": { "bridge": true, "t3Subdomain": "t3" },
+    "laptop": { "bridge": true }
+  }
+}

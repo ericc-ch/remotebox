@@ -1,5 +1,5 @@
 {
-  "name": "@erick.executor.community/remotebox",
+  "name": "remotebox-executor",
   "version": "0.1.0",
   "description": "Multi-machine shell, job, media, and file download bridge to your personal boxes over Cloudflare Workers VPC",
   "private": true,

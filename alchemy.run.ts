@@ -5,24 +5,38 @@ import * as Output from "alchemy/Output";
 import { Stack } from "alchemy/Stack";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
-const ZONE = "ericc.ch";
-const BRIDGE_PORT = 4891;
-const T3_ORIGIN = "http://127.0.0.1:3773";
-const DEFAULT_NODE = "gl503ge";
 const EXECUTOR_OAUTH_CALLBACK = "https://executor.sh/api/oauth/callback";
 
-interface NodeSpec {
-  readonly bridge: boolean;
-  readonly t3Subdomain?: string;
-}
+const NodeSpecSchema = Schema.Struct({
+  bridge: Schema.Boolean,
+  t3Subdomain: Schema.optionalKey(Schema.String),
+});
 
-const NODES: Readonly<Record<string, NodeSpec>> = {
-  gl503ge: { bridge: true, t3Subdomain: "t3" },
-  hp240g5: { bridge: true },
-  // Add future machines here, e.g.:
-  // workbox: { bridge: true, t3Subdomain: "t3-workbox" },
-};
+const RemoteboxConfigSchema = Schema.Struct({
+  zone: Schema.String,
+  ownerEmail: Schema.optionalKey(Schema.String),
+  defaultNode: Schema.String,
+  bridgePort: Schema.optionalKey(Schema.Int),
+  t3Origin: Schema.optionalKey(Schema.String),
+  nodes: Schema.Record(Schema.String, NodeSpecSchema),
+});
+
+const RemoteboxConfigFromJson = Schema.fromJsonString(RemoteboxConfigSchema);
+
+const envConfig = Config.all({
+  configPath: Config.option(Config.String("REMOTEBOX_CONFIG")),
+  xdgConfigHome: Config.option(Config.String("XDG_CONFIG_HOME")),
+  home: Config.String("HOME"),
+  ownerEmailOverride: Config.option(Config.String("REMOTEBOX_OWNER_EMAIL")),
+  enableDcr: Config.Boolean("REMOTEBOX_ENABLE_DCR").pipe(
+    Config.withDefault(true),
+  ),
+});
 
 export default Alchemy.Stack(
   "remotebox",
@@ -32,29 +46,51 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const stack = yield* Stack;
-    const ownerEmail = yield* Config.String("REMOTEBOX_OWNER_EMAIL");
-    const enableDcr = yield* Config.Boolean("REMOTEBOX_ENABLE_DCR").pipe(
-      Config.withDefault(true),
-    );
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const env = yield* envConfig;
 
-    const zone = yield* Cloudflare.Zone.Zone("Zone", { name: ZONE }).pipe(
+    const configPath = Option.getOrElse(env.configPath, () => {
+      const configHome = Option.getOrElse(env.xdgConfigHome, () =>
+        path.join(env.home, ".config"),
+      );
+      return path.join(configHome, "remotebox", "config.json");
+    });
+
+    const rawConfig = yield* fs.readFileString(configPath).pipe(Effect.orDie);
+    const cfg = yield* Schema.decodeUnknownEffect(RemoteboxConfigFromJson)(
+      rawConfig,
+    ).pipe(Effect.orDie);
+
+    const ownerEmail = yield* Option.match(env.ownerEmailOverride, {
+      onSome: Effect.succeed,
+      onNone: () =>
+        cfg.ownerEmail !== undefined
+          ? Effect.succeed(cfg.ownerEmail)
+          : Config.String("REMOTEBOX_OWNER_EMAIL"),
+    });
+
+    const bridgePort = cfg.bridgePort ?? 4891;
+    const t3Origin = cfg.t3Origin ?? "http://127.0.0.1:3773";
+
+    const zone = yield* Cloudflare.Zone.Zone("Zone", { name: cfg.zone }).pipe(
       adopt(true),
     );
 
     const routerHost =
       stack.stage === "prod"
-        ? `remotebox.${ZONE}`
-        : `remotebox-${stack.stage}.${ZONE}`;
+        ? `remotebox.${cfg.zone}`
+        : `remotebox-${stack.stage}.${cfg.zone}`;
 
     const provisionedNodes = yield* Effect.forEach(
-      Object.entries(NODES),
+      Object.entries(cfg.nodes),
       ([nodeName, spec]) =>
         Effect.gen(function* () {
           const t3Host =
             spec.t3Subdomain !== undefined
               ? stack.stage === "prod"
-                ? `${spec.t3Subdomain}.${ZONE}`
-                : `${spec.t3Subdomain}-${stack.stage}.${ZONE}`
+                ? `${spec.t3Subdomain}.${cfg.zone}`
+                : `${spec.t3Subdomain}-${stack.stage}.${cfg.zone}`
               : undefined;
 
           const tunnel = yield* Cloudflare.Tunnel.Tunnel(`Tunnel_${nodeName}`, {
@@ -63,7 +99,7 @@ export default Alchemy.Stack(
             ...(t3Host !== undefined
               ? {
                   ingress: [
-                    { hostname: t3Host, service: T3_ORIGIN },
+                    { hostname: t3Host, service: t3Origin },
                     { service: "http_status:404" },
                   ],
                 }
@@ -83,7 +119,7 @@ export default Alchemy.Stack(
           const vpc = spec.bridge
             ? yield* Cloudflare.VpcService.VpcService(`Vpc_${nodeName}`, {
                 name: `remotebox-${nodeName}-${stack.stage}`,
-                httpPort: BRIDGE_PORT,
+                httpPort: bridgePort,
                 host: {
                   ipv4: "127.0.0.1",
                   network: { tunnelId: tunnel.tunnelId },
@@ -125,7 +161,7 @@ export default Alchemy.Stack(
         zoneId: zone.zoneId,
       },
       env: {
-        DEFAULT_NODE,
+        DEFAULT_NODE: cfg.defaultNode,
         NODE_NAMES: bridgeNodeNames,
         ...vpcBindings,
       },
@@ -148,7 +184,7 @@ export default Alchemy.Stack(
           accessTokenLifetime: "15m",
         },
         dynamicClientRegistration: {
-          enabled: enableDcr,
+          enabled: env.enableDcr,
           allowedUris: [EXECUTOR_OAUTH_CALLBACK],
         },
       },
