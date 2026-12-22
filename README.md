@@ -4,9 +4,9 @@ Connect your personal Linux machines (`desktop`, `laptop`, and future boxes) to 
 
 ## Architecture
 
-- **`packages/daemon`**: Local Effect v4 HTTP API server (`127.0.0.1:4891`) verifying `Cf-Access-Jwt-Assertion` with `effect/jose`, serving `/health`, `/exec`, `/jobs`, `/media`, `/downloads`, and `/dl/:token`. Identical on every machine, never exposed directly on DNS.
-- **`apps/router`**: Thin Cloudflare Worker at `https://remotebox.example.com` (with `workersDev: false`) behind Cloudflare Access Managed OAuth. Routes `/nodes/:node/*` and `/dl/:node/:token` straight to each machine's private `VpcService` tunnel binding, and fans out `/nodes` health checks at the edge.
-- **`apps/executor`**: Executor app using `oauth2({ discover: "https://remotebox.example.com" })`, exposing `shell.nodes`, `shell.exec`, `shell.job`, `shell.jobs`, `shell.readMedia`, `shell.mintDownload`, and `shell.health` with an optional `node` selector.
+- **`packages/daemon`**: Local Effect v4 HTTP API server (`127.0.0.1:4891`) verifying `Cf-Access-Jwt-Assertion` with `effect/jose`, serving `/health`, `/exec`, `/jobs`, `/media`, `/downloads`, `/dl/:token`, `/uploads`, and `/ul/:token`. Identical on every machine, never exposed directly on DNS.
+- **`apps/router`**: Thin Cloudflare Worker at `https://remotebox.example.com` (with `workersDev: false`) behind Cloudflare Access Managed OAuth. Routes `/nodes/:node/*`, `/dl/:node/:token`, and `/ul/:node/:token` straight to each machine's private `VpcService` tunnel binding, and fans out `/nodes` health checks at the edge.
+- **`apps/executor`**: Executor app using `oauth2({ discover: "https://remotebox.example.com" })`, exposing `shell.nodes`, `shell.exec`, `shell.job`, `shell.jobs`, `shell.readMedia`, `shell.mintDownload`, `shell.mintUpload`, and `shell.health` with an optional `node` selector.
 - **`alchemy.run.ts`**: Single unified Alchemy IaC stack provisioning one `cloudflared` tunnel per machine, `VpcService` bindings for `remotebox`, the `remotebox.example.com` Worker + Access apps, and public ingress + WAF/rate-limit rules for any machine running T3 Code (`t3.example.com`, etc.).
 
 ## Deploying & Cutting Over

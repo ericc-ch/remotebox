@@ -22,6 +22,9 @@ export interface DaemonConfigShape {
   readonly maxDownloadBytes: number;
   readonly defaultDownloadTtlSeconds: number;
   readonly maxDownloadTtlSeconds: number;
+  readonly maxUploadBytes: number;
+  readonly defaultUploadTtlSeconds: number;
+  readonly maxUploadTtlSeconds: number;
 }
 
 const rawConfig = Config.all({
@@ -58,6 +61,15 @@ const rawConfig = Config.all({
   maxDownloadTtlSeconds: Config.Int(
     "PC_BRIDGE_MAX_DOWNLOAD_TTL_SECONDS",
   ).pipe(Config.withDefault(300)),
+  maxUploadBytes: Config.Int("PC_BRIDGE_MAX_UPLOAD_BYTES").pipe(
+    Config.withDefault(100 * 1024 * 1024),
+  ),
+  defaultUploadTtlSeconds: Config.Int(
+    "PC_BRIDGE_DEFAULT_UPLOAD_TTL_SECONDS",
+  ).pipe(Config.withDefault(60)),
+  maxUploadTtlSeconds: Config.Int("PC_BRIDGE_MAX_UPLOAD_TTL_SECONDS").pipe(
+    Config.withDefault(300),
+  ),
 });
 
 export class DaemonConfig extends Context.Service<
@@ -82,7 +94,10 @@ export class DaemonConfig extends Context.Service<
         host: cfg.host,
         port: cfg.port,
         cfAccessIssuer: cfg.cfAccessIssuer.replace(/\/+$/, ""),
-        cfAccessAud: cfg.cfAccessAud.split(",").map((s) => s.trim()).filter((s) => s.length > 0),
+        cfAccessAud: cfg.cfAccessAud
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0),
         cfAccessEmail: cfg.cfAccessEmail.toLowerCase(),
         defaultCwd: cfg.homeDir,
         logDir,
@@ -98,6 +113,12 @@ export class DaemonConfig extends Context.Service<
           cfg.maxDownloadTtlSeconds,
         ),
         maxDownloadTtlSeconds: cfg.maxDownloadTtlSeconds,
+        maxUploadBytes: cfg.maxUploadBytes,
+        defaultUploadTtlSeconds: Math.min(
+          cfg.defaultUploadTtlSeconds,
+          cfg.maxUploadTtlSeconds,
+        ),
+        maxUploadTtlSeconds: cfg.maxUploadTtlSeconds,
       } satisfies DaemonConfigShape;
     }),
   );

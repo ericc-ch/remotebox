@@ -41,6 +41,10 @@ function forwardHeaders(request: Request, includeAuth: boolean): Headers {
   if (contentType !== null) {
     headers.set("content-type", contentType);
   }
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    headers.set("content-length", contentLength);
+  }
   const accept = request.headers.get("accept");
   if (accept !== null) {
     headers.set("accept", accept);
@@ -162,6 +166,17 @@ export default {
         const node = decodeURIComponent(rest.slice(0, slash));
         const token = rest.slice(slash + 1);
         return proxyToNode(request, env, node, `/dl/${token}`, false);
+      }
+      return proxyToNode(request, env, env.DEFAULT_NODE, pathname, false);
+    }
+
+    if (pathname.startsWith("/ul/") && request.method === "PUT") {
+      const rest = pathname.slice("/ul/".length);
+      const slash = rest.indexOf("/");
+      if (slash > 0) {
+        const node = decodeURIComponent(rest.slice(0, slash));
+        const token = rest.slice(slash + 1);
+        return proxyToNode(request, env, node, `/ul/${token}`, false);
       }
       return proxyToNode(request, env, env.DEFAULT_NODE, pathname, false);
     }

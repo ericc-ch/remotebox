@@ -22,9 +22,12 @@ import {
   MediaTooLarge,
   MintDownloadRequest,
   MintDownloadResponse,
+  MintUploadRequest,
+  MintUploadResponse,
   ReadMediaRequest,
   ReadMediaResponse,
 } from "./schema.ts";
+import { UploadStore } from "./uploads.ts";
 
 const ShellGroup = HttpApiGroup.make("shell")
   .add(
@@ -54,6 +57,11 @@ const ShellGroup = HttpApiGroup.make("shell")
       payload: MintDownloadRequest,
       success: MintDownloadResponse,
       error: [InvalidRequest, FileTooLarge, ExecutionFailed],
+    }),
+    HttpApiEndpoint.post("mintUpload", "/uploads", {
+      payload: MintUploadRequest,
+      success: MintUploadResponse,
+      error: [InvalidRequest, ExecutionFailed],
     }),
   )
   .middleware(AccessAuth);
@@ -100,6 +108,12 @@ const ShellGroupLive = HttpApiBuilder.group(
         Effect.gen(function* () {
           const downloads = yield* DownloadStore;
           return yield* downloads.mint(payload);
+        }),
+      )
+      .handle("mintUpload", ({ payload }) =>
+        Effect.gen(function* () {
+          const uploads = yield* UploadStore;
+          return yield* uploads.mint(payload);
         }),
       ),
 );

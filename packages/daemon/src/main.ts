@@ -13,6 +13,7 @@ import { DaemonConfig } from "./config.ts";
 import { DownloadRouteLive, DownloadStore } from "./downloads.ts";
 import { JobManager } from "./jobs.ts";
 import { MediaReader } from "./media.ts";
+import { UploadRouteLive, UploadStore } from "./uploads.ts";
 
 const ServerLive = Layer.unwrap(
   Effect.gen(function* () {
@@ -38,7 +39,7 @@ const JwksLive = Layer.unwrap(
   ),
 );
 
-const RoutesLive = Layer.merge(ApiLive, DownloadRouteLive);
+const RoutesLive = Layer.mergeAll(ApiLive, DownloadRouteLive, UploadRouteLive);
 
 const AppLive = HttpRouter.serve(RoutesLive).pipe(
   Layer.provide(ServerLive),
@@ -47,6 +48,7 @@ const AppLive = HttpRouter.serve(RoutesLive).pipe(
   Layer.provide(JobManager.layer),
   Layer.provide(MediaReader.layer),
   Layer.provide(DownloadStore.layer),
+  Layer.provide(UploadStore.layer),
   Layer.provide(SecureRandom.layerWebCrypto),
   Layer.provide(DaemonConfig.layer),
   Layer.provide(BunServices.layer),

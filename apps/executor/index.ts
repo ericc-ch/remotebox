@@ -126,6 +126,25 @@ const mintDownloadOutputSchema = object({
   expiresAt: number(),
 });
 
+const daemonUploadSchema = object({
+  token: string(),
+  path: string(),
+  filename: string(),
+  maxBytes: number(),
+  overwrite: boolean(),
+  expiresAt: number(),
+});
+
+const mintUploadOutputSchema = object({
+  url: string(),
+  node: string(),
+  path: string(),
+  filename: string(),
+  maxBytes: number(),
+  overwrite: boolean(),
+  expiresAt: number(),
+});
+
 const imageContentSchema = object({
   type: literal("image"),
   data: string(),
@@ -393,6 +412,51 @@ const mintDownloadTool = mutation(
   },
 );
 
+const mintUploadTool = mutation(
+  {
+    description:
+      "Mint a short-lived, single-use HTTPS PUT upload URL for writing a regular file onto a remotebox machine (hidden dotfiles and system directories are blocked, parent directory must exist, and existing files require overwrite: true). The URL expires after ttlSeconds (default 60, max 300) and burns on the first PUT.",
+    input: object({
+      node: string({
+        minLength: 1,
+        description: "Optional target machine name from shell.nodes. Omit to use the default node.",
+      }).optional(),
+      path: string({
+        minLength: 1,
+        description: "Absolute or relative target file path on the machine (parent directory must already exist).",
+      }),
+      ttlSeconds: number({
+        description: "Optional expiry in seconds (clamped to 5-300, default 60).",
+      }).optional(),
+      overwrite: boolean({
+        description: "If true, allow atomically replacing an existing regular file at path. Defaults to false.",
+      }).optional(),
+    }),
+    output: mintUploadOutputSchema,
+  },
+  async (ctx: MCtx, { node, ...body }) => {
+    const target = node !== undefined && node.length > 0 ? node : undefined;
+    const response = await ctx.fetch(nodeUrl(target, "/uploads"), {
+      method: "POST",
+      headers: jsonHeaders(ctx),
+      body: JSON.stringify(body),
+    });
+    const minted = await decodeJson(response, daemonUploadSchema);
+    return {
+      url:
+        target !== undefined
+          ? `${REMOTEBOX_URL}/ul/${encodeURIComponent(target)}/${minted.token}`
+          : `${REMOTEBOX_URL}/ul/${minted.token}`,
+      node: target ?? "default",
+      path: minted.path,
+      filename: minted.filename,
+      maxBytes: minted.maxBytes,
+      overwrite: minted.overwrite,
+      expiresAt: minted.expiresAt,
+    };
+  },
+);
+
 const healthTool = query(
   {
     description:
@@ -424,12 +488,13 @@ export default defineApp(requirements, {
         jobs: jobsTool,
         readMedia: readMediaTool,
         mintDownload: mintDownloadTool,
+        mintUpload: mintUploadTool,
         health: healthTool,
       },
       {
         title: "Remotebox Shell",
         description:
-          "Multi-machine bash, async job, media, and one-time file download bridge to your personal Linux machines.",
+          "Multi-machine bash, async job, media, and one-time file transfer bridge to your personal Linux machines.",
         instructions:
           "Read the packaged `remotebox` skill before running commands. Call `shell.nodes` to see online machines, and pass `node` when targeting a non-default box.",
       },

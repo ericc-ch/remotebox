@@ -208,6 +208,20 @@ export default Alchemy.Stack(
       policies: [bypassDownloads],
     });
 
+    const bypassUploads = yield* Cloudflare.Access.Policy("BypassUploads", {
+      name: `remotebox-${stack.stage}-bypass-uploads`,
+      decision: "bypass",
+      include: ["everyone"],
+    });
+
+    const uploadsApp = yield* Cloudflare.Access.Application("UploadsApp", {
+      type: "self_hosted",
+      name: `remotebox-${stack.stage}-uploads`,
+      domain: `${routerHost}/ul`,
+      appLauncherVisible: false,
+      policies: [bypassUploads],
+    });
+
     const t3Rulesets =
       t3Hosts.length > 0
         ? yield* Effect.gen(function* () {
@@ -269,6 +283,7 @@ export default Alchemy.Stack(
       accessApplicationId: application.applicationId,
       accessAud: application.aud,
       downloadsAccessApplicationId: downloadsApp.applicationId,
+      uploadsAccessApplicationId: uploadsApp.applicationId,
       ...t3Rulesets,
     };
   }),

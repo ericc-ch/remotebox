@@ -101,6 +101,33 @@ export const MintDownloadResponse = Schema.Struct({
 });
 export type MintDownloadResponse = typeof MintDownloadResponse.Type;
 
+export const MintUploadRequest = Schema.Struct({
+  path: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
+  ttlSeconds: Schema.optional(
+    Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(5))),
+  ),
+  overwrite: Schema.optional(Schema.Boolean),
+});
+export type MintUploadRequest = typeof MintUploadRequest.Type;
+
+export const MintUploadResponse = Schema.Struct({
+  token: Schema.String,
+  path: Schema.String,
+  filename: Schema.String,
+  maxBytes: Schema.Int,
+  overwrite: Schema.Boolean,
+  expiresAt: Schema.Int,
+});
+export type MintUploadResponse = typeof MintUploadResponse.Type;
+
+export const UploadCompletedResponse = Schema.Struct({
+  ok: Schema.Literal(true),
+  path: Schema.String,
+  filename: Schema.String,
+  bytes: Schema.Int,
+});
+export type UploadCompletedResponse = typeof UploadCompletedResponse.Type;
+
 export const HealthResponse = Schema.Struct({
   ok: Schema.Literal(true),
   uptimeMs: Schema.Int,
