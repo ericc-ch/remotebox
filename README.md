@@ -33,8 +33,8 @@ Note: `t3.example.com` is included under `desktop` in `NODES`. Check `infra:plan
 On each machine (`desktop`, `laptop`), create `~/.config/remotebox/daemon.env`:
 
 ```bash
-PC_BRIDGE_HOST="127.0.0.1"
-PC_BRIDGE_PORT="4891"
+REMOTEBOX_HOST="127.0.0.1"
+REMOTEBOX_PORT="4891"
 CF_ACCESS_ISSUER="https://<your-team>.cloudflareaccess.com"
 CF_ACCESS_AUD="<accessAud from remotebox alchemy output>"
 CF_ACCESS_EMAIL="<your email>"

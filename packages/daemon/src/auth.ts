@@ -17,7 +17,7 @@ const AccessClaims = Schema.Struct({
 });
 
 export class AccessAuth extends HttpApiMiddleware.Service<AccessAuth>()(
-  "@pc-bridge/daemon/AccessAuth",
+  "@remotebox/daemon/AccessAuth",
   {
     error: HttpApiError.Unauthorized,
     security: {

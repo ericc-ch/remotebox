@@ -137,7 +137,7 @@ const matchExitStatus = Match.type<ChildProcessSpawner.ExitStatus>().pipe(
 );
 
 export class JobManager extends Context.Service<JobManager>()(
-  "@pc-bridge/daemon/JobManager",
+  "@remotebox/daemon/JobManager",
   {
     make: Effect.gen(function* () {
       const config = yield* DaemonConfig;

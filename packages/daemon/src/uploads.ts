@@ -83,7 +83,7 @@ function evictOldestIfFull(
 }
 
 export class UploadStore extends Context.Service<UploadStore>()(
-  "@pc-bridge/daemon/UploadStore",
+  "@remotebox/daemon/UploadStore",
   {
     make: Effect.gen(function* () {
       const config = yield* DaemonConfig;

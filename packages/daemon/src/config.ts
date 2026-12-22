@@ -28,46 +28,46 @@ export interface DaemonConfigShape {
 }
 
 const rawConfig = Config.all({
-  host: Config.String("PC_BRIDGE_HOST").pipe(Config.withDefault("127.0.0.1")),
-  port: Config.Port("PC_BRIDGE_PORT").pipe(Config.withDefault(4891)),
+  host: Config.String("REMOTEBOX_HOST").pipe(Config.withDefault("127.0.0.1")),
+  port: Config.Port("REMOTEBOX_PORT").pipe(Config.withDefault(4891)),
   cfAccessIssuer: Config.String("CF_ACCESS_ISSUER"),
   cfAccessAud: Config.String("CF_ACCESS_AUD"),
   cfAccessEmail: Config.String("CF_ACCESS_EMAIL"),
   homeDir: Config.String("HOME").pipe(Config.withDefault(process.cwd())),
   xdgStateHome: Config.option(Config.String("XDG_STATE_HOME")),
-  logDirOverride: Config.option(Config.String("PC_BRIDGE_LOG_DIR")),
-  defaultWaitMs: Config.Int("PC_BRIDGE_DEFAULT_WAIT_MS").pipe(
+  logDirOverride: Config.option(Config.String("REMOTEBOX_LOG_DIR")),
+  defaultWaitMs: Config.Int("REMOTEBOX_DEFAULT_WAIT_MS").pipe(
     Config.withDefault(15_000),
   ),
-  maxWaitMs: Config.Int("PC_BRIDGE_MAX_WAIT_MS").pipe(
+  maxWaitMs: Config.Int("REMOTEBOX_MAX_WAIT_MS").pipe(
     Config.withDefault(60_000),
   ),
-  maxOutputBytes: Config.Int("PC_BRIDGE_MAX_OUTPUT_BYTES").pipe(
+  maxOutputBytes: Config.Int("REMOTEBOX_MAX_OUTPUT_BYTES").pipe(
     Config.withDefault(32_768),
   ),
-  maxLogBytes: Config.Int("PC_BRIDGE_MAX_LOG_BYTES").pipe(
+  maxLogBytes: Config.Int("REMOTEBOX_MAX_LOG_BYTES").pipe(
     Config.withDefault(5 * 1024 * 1024),
   ),
-  maxJobs: Config.Int("PC_BRIDGE_MAX_JOBS").pipe(Config.withDefault(100)),
-  maxMediaBytes: Config.Int("PC_BRIDGE_MAX_MEDIA_BYTES").pipe(
+  maxJobs: Config.Int("REMOTEBOX_MAX_JOBS").pipe(Config.withDefault(100)),
+  maxMediaBytes: Config.Int("REMOTEBOX_MAX_MEDIA_BYTES").pipe(
     Config.withDefault(10 * 1024 * 1024),
   ),
-  maxDownloadBytes: Config.Int("PC_BRIDGE_MAX_DOWNLOAD_BYTES").pipe(
+  maxDownloadBytes: Config.Int("REMOTEBOX_MAX_DOWNLOAD_BYTES").pipe(
     Config.withDefault(100 * 1024 * 1024),
   ),
   defaultDownloadTtlSeconds: Config.Int(
-    "PC_BRIDGE_DEFAULT_DOWNLOAD_TTL_SECONDS",
+    "REMOTEBOX_DEFAULT_DOWNLOAD_TTL_SECONDS",
   ).pipe(Config.withDefault(60)),
   maxDownloadTtlSeconds: Config.Int(
-    "PC_BRIDGE_MAX_DOWNLOAD_TTL_SECONDS",
+    "REMOTEBOX_MAX_DOWNLOAD_TTL_SECONDS",
   ).pipe(Config.withDefault(300)),
-  maxUploadBytes: Config.Int("PC_BRIDGE_MAX_UPLOAD_BYTES").pipe(
+  maxUploadBytes: Config.Int("REMOTEBOX_MAX_UPLOAD_BYTES").pipe(
     Config.withDefault(100 * 1024 * 1024),
   ),
   defaultUploadTtlSeconds: Config.Int(
-    "PC_BRIDGE_DEFAULT_UPLOAD_TTL_SECONDS",
+    "REMOTEBOX_DEFAULT_UPLOAD_TTL_SECONDS",
   ).pipe(Config.withDefault(60)),
-  maxUploadTtlSeconds: Config.Int("PC_BRIDGE_MAX_UPLOAD_TTL_SECONDS").pipe(
+  maxUploadTtlSeconds: Config.Int("REMOTEBOX_MAX_UPLOAD_TTL_SECONDS").pipe(
     Config.withDefault(300),
   ),
 });
@@ -75,7 +75,7 @@ const rawConfig = Config.all({
 export class DaemonConfig extends Context.Service<
   DaemonConfig,
   DaemonConfigShape
->()("@pc-bridge/daemon/DaemonConfig") {
+>()("@remotebox/daemon/DaemonConfig") {
   static readonly layer = Layer.effect(
     this,
     Effect.gen(function* () {
@@ -87,7 +87,7 @@ export class DaemonConfig extends Context.Service<
       );
 
       const logDir = Option.getOrElse(cfg.logDirOverride, () =>
-        path.join(stateBase, "pc-bridge"),
+        path.join(stateBase, "remotebox"),
       );
 
       return {

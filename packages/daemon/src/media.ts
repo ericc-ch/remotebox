@@ -30,7 +30,7 @@ function isBlockedPath(realPath: string): boolean {
 }
 
 export class MediaReader extends Context.Service<MediaReader>()(
-  "@pc-bridge/daemon/MediaReader",
+  "@remotebox/daemon/MediaReader",
   {
     make: Effect.gen(function* () {
       const config = yield* DaemonConfig;

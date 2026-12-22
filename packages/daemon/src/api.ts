@@ -66,10 +66,10 @@ const ShellGroup = HttpApiGroup.make("shell")
   )
   .middleware(AccessAuth);
 
-export const PcBridgeApi = HttpApi.make("pc-bridge").add(ShellGroup);
+export const RemoteboxApi = HttpApi.make("remotebox").add(ShellGroup);
 
 const ShellGroupLive = HttpApiBuilder.group(
-  PcBridgeApi,
+  RemoteboxApi,
   "shell",
   (handlers) =>
     handlers
@@ -118,7 +118,7 @@ const ShellGroupLive = HttpApiBuilder.group(
       ),
 );
 
-export const ApiLive = HttpApiBuilder.layer(PcBridgeApi).pipe(
+export const ApiLive = HttpApiBuilder.layer(RemoteboxApi).pipe(
   Layer.provide(ShellGroupLive),
   Layer.provide(AccessAuth.layer),
 );
