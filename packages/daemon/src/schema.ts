@@ -1,3 +1,4 @@
+import * as CliError from "effect/cli/CliError";
 import * as Schema from "effect/Schema";
 
 export const JobId = Schema.NonEmptyString.pipe(Schema.brand("JobId"));
@@ -120,6 +121,10 @@ export class JobNotFound extends Schema.TaggedError<JobNotFound, { readonly bran
   },
   { httpApiStatus: 404 },
 ) {
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+
   override get message() {
     return `No job ${this.jobId}. List jobs with: remotebox jobs --all`;
   }
@@ -131,7 +136,11 @@ export class InvalidRequest extends Schema.TaggedError<InvalidRequest, { readonl
     message: Schema.String,
   },
   { httpApiStatus: 400 },
-) {}
+) {
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
 
 export class FileTooLarge extends Schema.TaggedError<FileTooLarge, { readonly brand: unique symbol }>()(
   "FileTooLarge",
@@ -142,6 +151,10 @@ export class FileTooLarge extends Schema.TaggedError<FileTooLarge, { readonly br
   },
   { httpApiStatus: 413 },
 ) {
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+
   override get message() {
     return `${this.path} is ${this.bytes} bytes, over the ${this.maxBytes} byte limit`;
   }

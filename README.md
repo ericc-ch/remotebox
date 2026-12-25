@@ -4,14 +4,14 @@ Connect your personal Linux machines to cloud AI agents through [Executor](https
 
 ## Add a machine
 
-Download `remotebox-linux-x64` or `remotebox-linux-arm64` from the [latest release](https://github.com/ericc-ch/remotebox/releases/latest), then:
+You need your own router first: see [Deploy the router](#deploy-the-router). Then download `remotebox-linux-x64` or `remotebox-linux-arm64` from the [latest release](https://github.com/ericc-ch/remotebox/releases/latest) and run it with your router's address:
 
 ```bash
 install -m 755 remotebox-linux-x64 ~/.local/bin/remotebox
-remotebox
+remotebox --url https://remotebox.example.com
 ```
 
-It prints a link and a code. Open the link, check that the code matches, and approve. The machine is named after its hostname unless you pass `--name`. Pass `--url` to use your own router.
+It prints a link and a code. Open the link, check that the code matches, and approve. The machine is named after its hostname unless you pass `--name`. The address is remembered, so from then on plain `remotebox` is enough.
 
 `remotebox` runs in the foreground. To start it at boot, use your own service manager; [`systemd/remotebox.service`](systemd/remotebox.service) is an example user unit.
 

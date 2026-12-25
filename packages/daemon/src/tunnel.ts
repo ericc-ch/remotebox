@@ -1,3 +1,4 @@
+import * as CliError from "effect/cli/CliError";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
@@ -34,7 +35,11 @@ const SLOWEST_RESTART = Duration.seconds(30);
 export class CloudflaredUnavailable extends Schema.TaggedError<CloudflaredUnavailable, { readonly brand: unique symbol }>()(
   "CloudflaredUnavailable",
   { message: Schema.String },
-) {}
+) {
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
 
 /** The installed cloudflared, or else a pinned release kept in the data folder. */
 const findCloudflared = Effect.fn("findCloudflared")(function* () {

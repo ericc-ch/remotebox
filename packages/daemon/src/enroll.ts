@@ -1,4 +1,5 @@
 import { EnrollApi, type NodeConfigFields } from "@remotebox/protocol/enroll";
+import * as CliError from "effect/cli/CliError";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -9,7 +10,11 @@ import * as Schema from "effect/Schema";
 export class EnrollFailed extends Schema.TaggedError<EnrollFailed, { readonly brand: unique symbol }>()(
   "EnrollFailed",
   { message: Schema.String },
-) {}
+) {
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
 
 const connect = (routerUrl: string) =>
   HttpApiClient.make(EnrollApi, { baseUrl: routerUrl });
@@ -20,7 +25,12 @@ export const enroll = Effect.fn("enroll")(function* (
   node: string,
 ) {
   const { device } = yield* connect(routerUrl);
-  const started = yield* device.start({ payload: { node } });
+  const started = yield* device.start({ payload: { node } }).pipe(
+    Effect.catchTags({
+      InvalidNodeName: ({ message }) => new EnrollFailed({ message }),
+      TooManyRequests: ({ message }) => new EnrollFailed({ message }),
+    }),
+  );
   yield* Console.error(
     `To add this machine as "${node}", open\n\n  ${started.verificationUrl}\n\nand check that it shows ${started.userCode}. Waiting...`,
   );

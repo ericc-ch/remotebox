@@ -203,6 +203,19 @@ test("files go both ways intact, and each link works once", () =>
     }),
   ));
 
+test("the router's address is needed once, then remembered", () =>
+  run(
+    Effect.gen(function* () {
+      const { url } = yield* Stage;
+      expect(
+        yield* machine.run("XDG_CONFIG_HOME=/tmp/none remotebox login 2>&1 || true"),
+      ).toEndWith("Which router? Pass its address, such as --url https://remotebox.example.com");
+      expect(
+        yield* machine.run(`timeout 5 remotebox login --name ${OTHER_NODE} 2>&1 || true`),
+      ).toContain(`${url}/enroll?code=`);
+    }),
+  ));
+
 test("a job survives cloudflared crashing", () =>
   run(
     Effect.gen(function* () {

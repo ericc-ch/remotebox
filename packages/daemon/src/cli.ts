@@ -19,7 +19,7 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Schema from "effect/Schema";
 import { socketPathConfig } from "./config.ts";
 import { DaemonLive } from "./daemon.ts";
-import { enroll, leave } from "./enroll.ts";
+import { EnrollFailed, enroll, leave } from "./enroll.ts";
 import { LocalApi } from "./local-api.ts";
 import {
   loadNodeConfig,
@@ -339,27 +339,37 @@ const job = Command.make("job", { id: jobId }, ({ id }) =>
   Command.withSubcommands([jobTail, jobInput, jobEof, jobKill]),
 );
 
-const DEFAULT_ROUTER = "https://remotebox.ericc.ch";
-
 const enrollFlags = {
   name: Flag.String("name").pipe(
     Flag.withDescription("Name for this machine (default: its hostname)"),
     Flag.optional,
   ),
   url: Flag.String("url").pipe(
-    Flag.withDescription(`Router to enroll with (default ${DEFAULT_ROUTER})`),
-    Flag.withDefault(DEFAULT_ROUTER),
+    Flag.withDescription(
+      "Your router, such as https://remotebox.example.com. Only needed the first time",
+    ),
+    Flag.optional,
   ),
 };
 
 const enrollAndSave = Effect.fn("enrollAndSave")(function* (flags: {
   readonly name: Option.Option<string>;
-  readonly url: string;
+  readonly url: Option.Option<string>;
 }) {
+  const saved = yield* loadNodeConfig();
+  const url = Option.orElse(flags.url, () =>
+    Option.map(saved, ({ publicUrl }) => publicUrl),
+  );
+  if (Option.isNone(url)) {
+    return yield* new EnrollFailed({
+      message:
+        "Which router? Pass its address, such as --url https://remotebox.example.com",
+    });
+  }
   const name = Option.getOrElse(flags.name, () =>
     hostname().split(".", 1).join("").toLowerCase(),
   );
-  const config = yield* enroll(flags.url, name);
+  const config = yield* enroll(url.value, name);
   const file = yield* saveNodeConfig(config);
   yield* Console.error(`Approved. Saved to ${file}`);
   return config;
@@ -383,7 +393,14 @@ const login = Command.make("login", enrollFlags, (flags) =>
     "Add this machine without starting it. Prints a link to approve in a browser. Using a name that is taken replaces the machine that has it.",
   ),
   Command.withExamples([
-    { command: "remotebox login --name desktop", description: "Pick a name" },
+    {
+      command: "remotebox login --url https://remotebox.example.com",
+      description: "Add this machine to your router",
+    },
+    {
+      command: "remotebox login --name desktop",
+      description: "Add it again under another name",
+    },
   ]),
 );
 
@@ -457,7 +474,11 @@ const remotebox = Command.make("remotebox", enrollFlags, run).pipe(
     "Run this machine's side of Remotebox, adding the machine first if needed. The subcommands make one-time file links and handle background jobs. Each has its own --help with examples.",
   ),
   Command.withExamples([
-    { command: "remotebox", description: "Connect this machine" },
+    {
+      command: "remotebox --url https://remotebox.example.com",
+      description: "Add this machine to your router and connect it",
+    },
+    { command: "remotebox", description: "Connect it from then on" },
     {
       command: "remotebox share shot.png",
       description: "Get a file off this machine",
