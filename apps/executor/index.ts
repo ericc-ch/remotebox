@@ -116,6 +116,12 @@ const execTool = mutation(
       },
       body: JSON.stringify(body),
     });
+    // decodeJson reports only the status, and the body says which machine is
+    // offline or what was wrong with the call. Sign-in failures stay with it.
+    if (!response.ok && response.status !== 401 && response.status !== 403) {
+      const body = (await response.text()).slice(0, 500);
+      throw new Error(`Remotebox answered ${response.status}: ${body}`);
+    }
     return decodeJson(response, jobSnapshotSchema);
   },
 );
