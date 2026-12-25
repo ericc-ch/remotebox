@@ -158,6 +158,8 @@ async function proxyToNode(
 ): Promise<Response> {
   const fetchNode = await connectNode(env, node);
   if (fetchNode === undefined) {
+    // Without a login, the caller doesn't get to see the names.
+    if (!includeAuth) return new Response(null, { status: 404 });
     const names = await getNodeNames(env);
     return jsonResponse(
       {
@@ -187,6 +189,20 @@ async function proxyToNode(
   }
 }
 
+function handleLink(
+  request: Request,
+  env: Env,
+  pathname: string,
+): Promise<Response> | Response {
+  const [, route, ...rest] = pathname.split("/");
+  const method = route === "dl" ? "GET" : "PUT";
+  if (request.method !== method) return new Response(null, { status: 405 });
+  const [first = "", second] = rest;
+  return second === undefined
+    ? proxyToNode(request, env, env.DEFAULT_NODE, pathname, false)
+    : proxyToNode(request, env, first, `/${route}/${second}`, false);
+}
+
 export default {
   async fetch(
     request: Request,
@@ -208,26 +224,9 @@ export default {
       return handleListNodes(request, env);
     }
 
-    if (pathname.startsWith("/dl/") && request.method === "GET") {
-      const rest = pathname.slice("/dl/".length);
-      const slash = rest.indexOf("/");
-      if (slash > 0) {
-        const node = decodeURIComponent(rest.slice(0, slash));
-        const token = rest.slice(slash + 1);
-        return proxyToNode(request, env, node, `/dl/${token}`, false);
-      }
-      return proxyToNode(request, env, env.DEFAULT_NODE, pathname, false);
-    }
-
-    if (pathname.startsWith("/ul/") && request.method === "PUT") {
-      const rest = pathname.slice("/ul/".length);
-      const slash = rest.indexOf("/");
-      if (slash > 0) {
-        const node = decodeURIComponent(rest.slice(0, slash));
-        const token = rest.slice(slash + 1);
-        return proxyToNode(request, env, node, `/ul/${token}`, false);
-      }
-      return proxyToNode(request, env, env.DEFAULT_NODE, pathname, false);
+    // Access lets anyone reach these two, so nothing under them falls through.
+    if (/^\/(dl|ul)(\/|$)/.test(pathname)) {
+      return handleLink(request, env, pathname);
     }
 
     if (pathname.startsWith("/nodes/")) {

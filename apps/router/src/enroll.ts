@@ -1,4 +1,5 @@
 import { getTunnelToken } from "./cloudflare.ts";
+import { sha256Hex, toHex } from "./crypto.ts";
 import { type Env, jsonResponse, nodeHost } from "./env.ts";
 import {
   addingPage,
@@ -6,6 +7,7 @@ import {
   approvedPage,
   managePage,
   messagePage,
+  removePage,
 } from "./enroll-pages.ts";
 import { findNode, listNodes, provisionNode, removeNode } from "./nodes.ts";
 
@@ -22,19 +24,6 @@ interface EnrollmentRow {
   readonly status: "pending" | "approving" | "approved";
   /** Set from approval until the machine picks up its config. */
   readonly tunnel_id: string | null;
-}
-
-const toHex = (bytes: Uint8Array): string =>
-  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-
-async function sha256(text: string): Promise<Uint8Array> {
-  return new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
-  );
-}
-
-async function sameSecret(a: string, b: string): Promise<boolean> {
-  return crypto.subtle.timingSafeEqual(await sha256(a), await sha256(b));
 }
 
 function makeUserCode(): string {
@@ -92,7 +81,7 @@ async function start(request: Request, env: Env): Promise<Response> {
     env.DB.prepare(
       "INSERT INTO enrollments (device_hash, user_code, node, status, expires_at) VALUES (?, ?, ?, 'pending', ?)",
     ).bind(
-      toHex(await sha256(deviceCode)),
+      await sha256Hex(deviceCode),
       userCode,
       fields.node,
       now + ENROLLMENT_TTL_MS,
@@ -110,7 +99,7 @@ async function poll(request: Request, env: Env): Promise<Response> {
   const fields = await readFields(request, "deviceCode");
   if (fields === undefined) return badRequest("Expected a device code");
 
-  const deviceHash = toHex(await sha256(fields.deviceCode));
+  const deviceHash = await sha256Hex(fields.deviceCode);
   const row = await env.DB.prepare(
     "SELECT * FROM enrollments WHERE device_hash = ? AND expires_at > ?",
   )
@@ -151,13 +140,9 @@ async function leave(request: Request, env: Env): Promise<Response> {
   if (fields === undefined) return badRequest("Expected a node and its token");
 
   const node = await findNode(env, fields.node);
-  if (
-    node === null ||
-    !(await sameSecret(
-      fields.tunnelToken,
-      await getTunnelToken(env, node.tunnel_id),
-    ))
-  ) {
+  // Hashed, so how long a comparison takes says nothing about the token.
+  const tokenHash = await sha256Hex(fields.tunnelToken);
+  if (node === null || node.token_hash !== tokenHash) {
     return jsonResponse({ removed: false });
   }
   await removeNode(env, node);
@@ -171,7 +156,9 @@ export async function handleDevice(
   action: string,
 ): Promise<Response> {
   if (request.method !== "POST") return jsonResponse({ error: "Use POST" }, 405);
-  const { success } = await env.ENROLL_LIMIT.limit({
+  // Each start writes to D1, whose free daily writes the whole account shares.
+  const limiter = action === "start" ? env.START_LIMIT : env.ENROLL_LIMIT;
+  const { success } = await limiter.limit({
     key: request.headers.get("cf-connecting-ip") ?? "unknown",
   });
   if (!success) return jsonResponse({ error: "Too many requests" }, 429);
@@ -262,6 +249,12 @@ export async function handleOwner(
     const code = url.searchParams.get("code");
     if (code === null) return managePage(await listNodes(env));
     return enrollmentPage(env, normalizeUserCode(code));
+  }
+  if (request.method === "GET" && url.pathname === "/enroll/remove") {
+    const node = await findNode(env, url.searchParams.get("node") ?? "");
+    return node === null
+      ? messagePage("Machine not found", "It may already be removed.", 404)
+      : removePage(node.name);
   }
 
   if (request.method !== "POST") return messagePage("Not found", "", 404);

@@ -265,6 +265,10 @@ export default Alchemy.Stack(
       env: {
         DEFAULT_NODE: cfg.defaultNode,
         DB: database,
+        START_LIMIT: Cloudflare.RateLimit("START_LIMIT", {
+          namespaceId: 4892,
+          simple: { limit: 5, period: 60 },
+        }),
         ENROLL_LIMIT: Cloudflare.RateLimit("ENROLL_LIMIT", {
           namespaceId: 4891,
           simple: { limit: 60, period: 60 },

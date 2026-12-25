@@ -1,5 +1,6 @@
 export interface Env {
   readonly DB: D1Database;
+  readonly START_LIMIT: RateLimit;
   readonly ENROLL_LIMIT: RateLimit;
   readonly DEFAULT_NODE: string;
   /** What follows the node name in its hostname, such as `-remotebox.example.com`. */

@@ -424,6 +424,11 @@ const status = Command.make(
     yield* Console.log(
       `${node}  ${connected ? "connected" : "not connected"}  ${publicUrl}`,
     );
+    if (!connected) {
+      yield* Console.error(
+        "If this lasts, the machine may have been removed. Add it back with: remotebox login",
+      );
+    }
   }),
 ).pipe(Command.withShortDescription("Show whether this machine is connected"));
 

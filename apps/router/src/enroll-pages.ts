@@ -65,6 +65,12 @@ export const approvedPage = (node: string) =>
     "It connects in a few seconds. You can close this page.",
   );
 
+export const removePage = (node: string) =>
+  page(
+    `Remove ${node}?`,
+    `<p>It disconnects at once. To add it back, you need to run remotebox login on it.</p>${button("remove", "node", node, "Remove")} <a href="/enroll">Cancel</a>`,
+  );
+
 export const managePage = (nodes: ReadonlyArray<NodeRow>) =>
   page(
     "Remotebox machines",
@@ -74,7 +80,7 @@ export const managePage = (nodes: ReadonlyArray<NodeRow>) =>
         : `<ul>${nodes
             .map(
               ({ name }) =>
-                `<li>${escapeHtml(name)} ${button("remove", "node", name, "Remove")}</li>`,
+                `<li>${escapeHtml(name)} <a href="/enroll/remove?node=${escapeHtml(name)}">Remove</a></li>`,
             )
             .join("")}</ul>`
     }<form action="/enroll"><input name="code" placeholder="ABCD-EFGH" aria-label="Code" required> <button>Add</button></form>`,

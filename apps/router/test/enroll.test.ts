@@ -32,6 +32,8 @@ class FakeCloudflare {
   readonly dns = new Map<string, string>();
   readonly nodeRequests: Array<Request> = [];
   failDns = false;
+  failDelete = false;
+  apiCalls = 0;
   nodeStatus = 200;
   #count = 0;
 
@@ -47,6 +49,7 @@ class FakeCloudflare {
     }
     const ok = (result: unknown) =>
       Response.json({ success: true, errors: [], result });
+    this.apiCalls++;
     const id = url.pathname.split("/cfd_tunnel/")[1]?.split("/")[0];
     if (url.pathname.endsWith("/cfd_tunnel")) {
       const created = `tunnel-${++this.#count}`;
@@ -55,6 +58,12 @@ class FakeCloudflare {
     }
     if (url.pathname.endsWith("/token")) return ok(`token-of-${id}`);
     if (id !== undefined && request.method === "DELETE") {
+      if (this.failDelete) {
+        return Response.json({
+          success: false,
+          errors: [{ code: 1, message: "busy" }],
+        });
+      }
       this.tunnels.delete(id);
       return ok({});
     }
@@ -96,12 +105,9 @@ beforeEach(() => {
   globalThis.fetch = Object.assign(cloudflare.fetch, {
     preconnect: realFetch.preconnect,
   });
-  // Only Workers has it.
-  Object.assign(crypto.subtle, {
-    timingSafeEqual: (a: Uint8Array, b: Uint8Array) => Bun.deepEquals(a, b),
-  });
   env = {
     DB: makeD1(sqlite),
+    START_LIMIT: { limit: async () => ({ success: allowed }) },
     ENROLL_LIMIT: { limit: async () => ({ success: allowed }) },
     DEFAULT_NODE: "desktop",
     NODE_HOST_SUFFIX: "-remotebox.example.com",
@@ -273,7 +279,9 @@ test("enrolling a taken name warns, then retires the old tunnel", async () => {
 
 test("only the holder of the tunnel token can leave", async () => {
   const { tunnelToken } = await enrollNode("laptop");
+  const callsBefore = cloudflare.apiCalls;
   const wrong = await device("leave", { node: "laptop", tunnelToken: "guess" });
+  expect(cloudflare.apiCalls).toBe(callsBefore);
   expect(wrong.body).toEqual({ removed: false });
   expect(cloudflare.tunnels.size).toBe(1);
   const right = await device("leave", { node: "laptop", tunnelToken });
@@ -355,4 +363,40 @@ test("a machine that hasn't enrolled is still reached over VPC", async () => {
   await send("/health");
   expect(seen).toEqual(["http://127.0.0.1:4891/health"]);
   expect(cloudflare.nodeRequests).toHaveLength(1);
+});
+
+test("a replaced tunnel that won't delete doesn't fail the approval", async () => {
+  await enrollNode("laptop");
+  const { body } = await device("start", { node: "laptop" });
+  cloudflare.failDelete = true;
+  const page = await submit("approve", { code: body["userCode"] ?? "" });
+  expect(await page.text()).toContain("laptop added");
+});
+
+test("file links tell strangers nothing and never fall through", async () => {
+  await enrollNode("desktop");
+  const unknown = await send("/dl/nope/token");
+  expect([unknown.status, await unknown.text()]).toEqual([404, ""]);
+  for (const [path, method] of [
+    ["/dl", "POST"],
+    ["/dl/desktop/token", "POST"],
+    ["/ul", "GET"],
+    ["/ul/desktop/token", "GET"],
+  ] as const) {
+    expect((await send(path, { method })).status).toBe(405);
+  }
+  expect(cloudflare.nodeRequests).toHaveLength(0);
+  await send("/dl/desktop/token");
+  expect(cloudflare.nodeRequests[0]?.url).toBe(
+    "https://desktop-remotebox.example.com/dl/token",
+  );
+});
+
+test("removing asks first", async () => {
+  await enrollNode("laptop");
+  const page = await send("/enroll/remove?node=laptop");
+  expect(await page.text()).toContain("Remove laptop?");
+  expect(cloudflare.tunnels.size).toBe(1);
+  await submit("remove", { node: "laptop" });
+  expect(cloudflare.tunnels.size).toBe(0);
 });

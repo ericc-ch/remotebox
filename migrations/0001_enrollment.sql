@@ -1,6 +1,7 @@
 CREATE TABLE nodes (
   name TEXT PRIMARY KEY,
   tunnel_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
 
