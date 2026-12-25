@@ -33,7 +33,7 @@ export const makeRouter = (env: Env) =>
     Layer.mergeAll(DeviceApiLive(env), OwnerRoutesLive, NodeRoutesLive).pipe(
       Layer.provideMerge(Enrollment.layer),
       Layer.provide(Cloudflare.layer),
-      Layer.provideMerge(Nodes.layer(env)),
+      Layer.provideMerge(Nodes.layer),
       Layer.provideMerge(Registry.layer(env.DB)),
       Layer.provideMerge(RouterConfig.layer(env)),
       Layer.provide([

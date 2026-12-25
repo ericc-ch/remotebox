@@ -13,20 +13,12 @@ import * as Schema from "effect/Schema";
 
 const EXECUTOR_OAUTH_CALLBACK = "https://executor.sh/api/oauth/callback";
 
-const NodeSpecSchema = Schema.Struct({
-  bridge: Schema.Boolean,
-  t3Subdomain: Schema.optionalKey(Schema.String),
-});
-
 const RemoteboxConfigSchema = Schema.Struct({
   zone: Schema.String,
   ownerEmail: Schema.optionalKey(Schema.String),
   /** Zero Trust team domain, such as `you.cloudflareaccess.com`. */
   accessTeam: Schema.String,
   defaultNode: Schema.String,
-  bridgePort: Schema.optionalKey(Schema.Int),
-  t3Origin: Schema.optionalKey(Schema.String),
-  nodes: Schema.Record(Schema.String, NodeSpecSchema),
 });
 
 const RemoteboxConfigFromJson = Schema.fromJsonString(RemoteboxConfigSchema);
@@ -75,9 +67,6 @@ export default Alchemy.Stack(
           : Config.String("REMOTEBOX_OWNER_EMAIL"),
     });
 
-    const bridgePort = cfg.bridgePort ?? 4891;
-    const t3Origin = cfg.t3Origin ?? "http://127.0.0.1:3773";
-
     const zone = yield* Cloudflare.Zone.Zone("Zone", { name: cfg.zone }).pipe(
       adopt(true),
     );
@@ -89,76 +78,6 @@ export default Alchemy.Stack(
     const routerHost = `${routerLabel}.${cfg.zone}`;
     // One level deep, because the free certificate covers `*.zone` and no deeper.
     const nodeHostSuffix = `-${routerHost}`;
-
-    const provisionedNodes = yield* Effect.forEach(
-      Object.entries(cfg.nodes),
-      ([nodeName, spec]) =>
-        Effect.gen(function* () {
-          const t3Host =
-            spec.t3Subdomain !== undefined
-              ? stack.stage === "prod"
-                ? `${spec.t3Subdomain}.${cfg.zone}`
-                : `${spec.t3Subdomain}-${stack.stage}.${cfg.zone}`
-              : undefined;
-
-          const tunnel = yield* Cloudflare.Tunnel.Tunnel(`Tunnel_${nodeName}`, {
-            name: `remotebox-${nodeName}-${stack.stage}`,
-            adopt: true,
-            ...(t3Host !== undefined
-              ? {
-                  ingress: [
-                    { hostname: t3Host, service: t3Origin },
-                    { service: "http_status:404" },
-                  ],
-                }
-              : {}),
-          });
-
-          if (t3Host !== undefined) {
-            yield* Cloudflare.DNS.Record(`T3Host_${nodeName}`, {
-              zoneId: zone.zoneId,
-              name: t3Host,
-              type: "CNAME",
-              content: Output.interpolate`${tunnel.tunnelId}.cfargotunnel.com`,
-              proxied: true,
-            }).pipe(adopt(true));
-          }
-
-          const vpc = spec.bridge
-            ? yield* Cloudflare.VpcService.VpcService(`Vpc_${nodeName}`, {
-                name: `remotebox-${nodeName}-${stack.stage}`,
-                httpPort: bridgePort,
-                host: {
-                  ipv4: "127.0.0.1",
-                  network: { tunnelId: tunnel.tunnelId },
-                },
-                adopt: true,
-              })
-            : undefined;
-
-          return {
-            name: nodeName,
-            tunnelToken: tunnel.token,
-            t3Host,
-            vpc,
-          };
-        }),
-    );
-
-    const bridgeNodes = provisionedNodes.filter(
-      (n): n is typeof n & { readonly vpc: Cloudflare.VpcService.VpcService } =>
-        n.vpc !== undefined,
-    );
-    const bridgeNodeNames = bridgeNodes.map((n) => n.name);
-    const vpcBindings = Object.fromEntries(
-      bridgeNodes.map((n) => [`NODE_${n.name}`, n.vpc]),
-    );
-    const tunnelTokens = Object.fromEntries(
-      provisionedNodes.map((n) => [n.name, n.tunnelToken]),
-    );
-    const t3Hosts = provisionedNodes
-      .map((n) => n.t3Host)
-      .filter((h): h is string => h !== undefined);
 
     const allowOwner = yield* Cloudflare.Access.Policy("AllowOwner", {
       name: `remotebox-${stack.stage}-allow-owner`,
@@ -293,76 +212,18 @@ export default Alchemy.Stack(
               : Effect.succeed(secret),
           ),
         ),
-        NODE_NAMES: bridgeNodeNames,
-        ...vpcBindings,
       },
     });
-
-    const t3Rulesets =
-      t3Hosts.length > 0
-        ? yield* Effect.gen(function* () {
-            const t3HostExpr =
-              t3Hosts.length === 1
-                ? `http.host eq "${t3Hosts[0]}"`
-                : `http.host in {${t3Hosts.map((h) => `"${h}"`).join(" ")}}`;
-
-            const rateLimit = yield* Cloudflare.Ruleset.Ruleset("T3RateLimit", {
-              zone,
-              phase: "http_ratelimit",
-              description: `Remotebox T3 Code rate limits (${stack.stage})`,
-              rules: [
-                {
-                  description: `Rate limit T3 OAuth and auth endpoints`,
-                  expression: `(${t3HostExpr} and (http.request.uri.path eq "/oauth/mcp/register" or http.request.uri.path eq "/oauth/mcp/token" or http.request.uri.path eq "/oauth/mcp/revoke" or starts_with(http.request.uri.path, "/api/auth")))`,
-                  action: "block",
-                  ratelimit: {
-                    characteristics: ["cf.colo.id", "ip.src"],
-                    period: 10,
-                    requestsPerPeriod: 15,
-                    mitigationTimeout: 10,
-                  },
-                },
-              ],
-            });
-
-            const waf = yield* Cloudflare.Ruleset.Ruleset("T3Waf", {
-              zone,
-              phase: "http_request_firewall_custom",
-              description: `Remotebox T3 Code WAF rules (${stack.stage})`,
-              rules: [
-                {
-                  description: `Block scanner probes on T3 hosts`,
-                  expression: `(${t3HostExpr} and (lower(http.request.uri.path) contains "/.env" or lower(http.request.uri.path) contains "/.git" or lower(http.request.uri.path) contains "/wp-login" or lower(http.request.uri.path) contains "/xmlrpc.php" or lower(http.request.uri.path) contains "/phpmyadmin"))`,
-                  action: "block",
-                },
-                {
-                  description: `Restrict /oauth/mcp/register methods on T3 hosts`,
-                  expression: `(${t3HostExpr} and http.request.uri.path eq "/oauth/mcp/register" and not http.request.method in {"POST" "OPTIONS"})`,
-                  action: "block",
-                },
-              ],
-            });
-
-            return {
-              rateLimitRulesetId: rateLimit.rulesetId,
-              wafRulesetId: waf.rulesetId,
-            };
-          })
-        : undefined;
 
     return {
       url: `https://${routerHost}`,
       workerUrl: router.url,
-      nodes: bridgeNodeNames,
-      t3Urls: t3Hosts.map((h) => `https://${h}`),
-      tunnelTokens,
       accessApplicationId: application.applicationId,
       accessAud: application.aud,
       downloadsAccessApplicationId: downloadsApp.applicationId,
       uploadsAccessApplicationId: uploadsApp.applicationId,
       enrollAccessApplicationId: enrollApp.applicationId,
       nodesAccessApplicationId: nodesApp.applicationId,
-      ...t3Rulesets,
     };
   }),
 );

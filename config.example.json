@@ -2,8 +2,5 @@
   "zone": "example.com",
   "ownerEmail": "you@example.com",
   "accessTeam": "you.cloudflareaccess.com",
-  "defaultNode": "desktop",
-  "nodes": {
-    "desktop": { "bridge": false, "t3Subdomain": "t3" }
-  }
+  "defaultNode": "desktop"
 }

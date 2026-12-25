@@ -33,7 +33,7 @@ agent -> Access -> router Worker -> Access -> tunnel -> cloudflared -> daemon
 - **`packages/protocol`**: the enrollment API, defined once with Effect's `HttpApi`. The router implements it and the daemon calls it.
 - **`packages/e2e`**: the tests. They run the real binary in containers against a deployed stage.
 - **`packages/executor`**: an Executor app exposing one tool, `shell.exec`, with an optional `node`.
-- **`alchemy.run.ts`**: the infrastructure for all of it, plus a tunnel, WAF and rate limits for a machine that runs T3 Code. Adding a machine doesn't involve it.
+- **`alchemy.run.ts`**: the infrastructure for all of it. Adding a machine doesn't involve it.
 
 ### Who is checked where
 
@@ -47,7 +47,7 @@ agent -> Access -> router Worker -> Access -> tunnel -> cloudflared -> daemon
 
 ## Deploy the router
 
-Create `~/.config/remotebox/config.json` from [`config.example.json`](config.example.json). `nodes` is only for machines that run T3 Code. `defaultNode` is the machine used when a call names none.
+Create `~/.config/remotebox/config.json` from [`config.example.json`](config.example.json). `defaultNode` is the machine used when a call names none.
 
 The router creates tunnels and DNS records with its own Cloudflare API token. Make one with **Cloudflare Tunnel: Edit** on the account and **DNS: Edit** on the zone, and put it in `.env`:
 
@@ -61,7 +61,7 @@ bun run infra:plan
 bun run infra:deploy
 ```
 
-To try changes, deploy another stage with `REMOTEBOX_CONFIG` pointing at a config **without** a `t3Subdomain`. The T3 rules cover the whole zone, so a second stage would overwrite production's.
+To try changes, deploy another stage such as `REMOTEBOX_CONFIG=dev.json bunx alchemy deploy --stage dev`, with its own config file.
 
 Before destroying a stage, remove its machines on `/enroll`. Alchemy doesn't know about their tunnels.
 

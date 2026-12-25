@@ -29,8 +29,7 @@ const json = (body: unknown, status = 200) =>
 const loginHeaders = (headers: Headers.Headers) =>
   Option.match(Headers.get(headers, LOGIN_HEADER), {
     onNone: () => ({}),
-    // The usual name too, for daemons from before enrollment.
-    onSome: (login) => ({ [ASSERTION_HEADER]: login, [LOGIN_HEADER]: login }),
+    onSome: (login) => ({ [ASSERTION_HEADER]: login }),
   });
 
 const listNodes = Effect.gen(function* () {
