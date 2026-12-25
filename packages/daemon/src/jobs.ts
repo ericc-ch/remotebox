@@ -361,11 +361,10 @@ export class JobManager extends Context.Service<JobManager>()(
           Effect.forkIn(daemonScope),
         );
 
-        const requestedWait =
-          input.background === true
-            ? 0
-            : (input.waitMs ?? config.defaultWaitMs);
-        const waitMs = Math.min(requestedWait, config.maxWaitMs);
+        const waitMs = Math.min(
+          input.waitMs ?? config.defaultWaitMs,
+          config.maxWaitMs,
+        );
 
         if (waitMs > 0) {
           yield* Deferred.await(exited).pipe(

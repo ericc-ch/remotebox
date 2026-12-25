@@ -17,7 +17,6 @@ import {
   FileTooLarge,
   InvalidRequest,
   type MintDownloadRequest,
-  type MintDownloadResponse,
 } from "./schema.ts";
 
 const BLOCKED_PREFIXES = ["/etc/", "/proc/", "/sys/", "/dev/"] as const;
@@ -161,7 +160,7 @@ export class DownloadStore extends Context.Service<DownloadStore>()(
           mimeType,
           bytes,
           expiresAt,
-        } satisfies MintDownloadResponse;
+        };
       });
 
       const consume = Effect.fn("DownloadStore.consume")(function* (

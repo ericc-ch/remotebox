@@ -21,7 +21,6 @@ import {
   FileTooLarge,
   InvalidRequest,
   type MintUploadRequest,
-  type MintUploadResponse,
   UploadCompletedResponse,
 } from "./schema.ts";
 
@@ -181,7 +180,7 @@ export class UploadStore extends Context.Service<UploadStore>()(
 
           if (!overwrite) {
             return yield* new InvalidRequest({
-              message: `File already exists: ${resolvedPath} (pass overwrite: true to replace)`,
+              message: `File already exists: ${resolvedPath} (pass --overwrite to replace it)`,
             });
           }
         }
@@ -220,7 +219,7 @@ export class UploadStore extends Context.Service<UploadStore>()(
           maxBytes: config.maxUploadBytes,
           overwrite,
           expiresAt,
-        } satisfies MintUploadResponse;
+        };
       });
 
       const consume = Effect.fn("UploadStore.consume")(function* (

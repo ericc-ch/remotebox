@@ -21,7 +21,6 @@ export interface DaemonConfigShape {
   readonly maxOutputBytes: number;
   readonly maxLogBytes: number;
   readonly maxJobs: number;
-  readonly maxMediaBytes: number;
   readonly maxDownloadBytes: number;
   readonly defaultDownloadTtlSeconds: number;
   readonly maxDownloadTtlSeconds: number;
@@ -65,9 +64,6 @@ const rawConfig = Config.all({
     Config.withDefault(5 * 1024 * 1024),
   ),
   maxJobs: Config.Int("REMOTEBOX_MAX_JOBS").pipe(Config.withDefault(100)),
-  maxMediaBytes: Config.Int("REMOTEBOX_MAX_MEDIA_BYTES").pipe(
-    Config.withDefault(10 * 1024 * 1024),
-  ),
   maxDownloadBytes: Config.Int("REMOTEBOX_MAX_DOWNLOAD_BYTES").pipe(
     Config.withDefault(100 * 1024 * 1024),
   ),
@@ -125,7 +121,6 @@ export class DaemonConfig extends Context.Service<
         maxOutputBytes: cfg.maxOutputBytes,
         maxLogBytes: cfg.maxLogBytes,
         maxJobs: cfg.maxJobs,
-        maxMediaBytes: cfg.maxMediaBytes,
         maxDownloadBytes: cfg.maxDownloadBytes,
         defaultDownloadTtlSeconds: Math.min(
           cfg.defaultDownloadTtlSeconds,

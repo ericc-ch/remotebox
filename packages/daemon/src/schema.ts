@@ -15,7 +15,6 @@ export const ExecRequest = Schema.Struct({
   waitMs: Schema.optional(
     Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))),
   ),
-  background: Schema.optional(Schema.Boolean),
   interactive: Schema.optional(Schema.Boolean),
 });
 export type ExecRequest = typeof ExecRequest.Type;
@@ -70,19 +69,6 @@ export const JobListResponse = Schema.Struct({
 });
 export type JobListResponse = typeof JobListResponse.Type;
 
-export const ReadMediaRequest = Schema.Struct({
-  path: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
-});
-export type ReadMediaRequest = typeof ReadMediaRequest.Type;
-
-export const ReadMediaResponse = Schema.Struct({
-  path: Schema.String,
-  mimeType: Schema.String,
-  bytes: Schema.Int,
-  data: Schema.String,
-});
-export type ReadMediaResponse = typeof ReadMediaResponse.Type;
-
 export const MintDownloadRequest = Schema.Struct({
   path: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
   ttlSeconds: Schema.optional(
@@ -90,16 +76,6 @@ export const MintDownloadRequest = Schema.Struct({
   ),
 });
 export type MintDownloadRequest = typeof MintDownloadRequest.Type;
-
-export const MintDownloadResponse = Schema.Struct({
-  token: Schema.String,
-  path: Schema.String,
-  filename: Schema.String,
-  mimeType: Schema.String,
-  bytes: Schema.Int,
-  expiresAt: Schema.Int,
-});
-export type MintDownloadResponse = typeof MintDownloadResponse.Type;
 
 export const MintUploadRequest = Schema.Struct({
   path: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
@@ -109,16 +85,6 @@ export const MintUploadRequest = Schema.Struct({
   overwrite: Schema.optional(Schema.Boolean),
 });
 export type MintUploadRequest = typeof MintUploadRequest.Type;
-
-export const MintUploadResponse = Schema.Struct({
-  token: Schema.String,
-  path: Schema.String,
-  filename: Schema.String,
-  maxBytes: Schema.Int,
-  overwrite: Schema.Boolean,
-  expiresAt: Schema.Int,
-});
-export type MintUploadResponse = typeof MintUploadResponse.Type;
 
 export const ShareResponse = Schema.Struct({
   url: Schema.String,
@@ -166,16 +132,6 @@ export class InvalidRequest extends Schema.TaggedError<InvalidRequest, { readonl
     message: Schema.String,
   },
   { httpApiStatus: 400 },
-) {}
-
-export class MediaTooLarge extends Schema.TaggedError<MediaTooLarge, { readonly brand: unique symbol }>()(
-  "MediaTooLarge",
-  {
-    path: Schema.String,
-    bytes: Schema.Int,
-    maxBytes: Schema.Int,
-  },
-  { httpApiStatus: 413 },
 ) {}
 
 export class FileTooLarge extends Schema.TaggedError<FileTooLarge, { readonly brand: unique symbol }>()(
