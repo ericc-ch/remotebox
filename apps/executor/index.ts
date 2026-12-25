@@ -136,8 +136,6 @@ export default defineApp(requirements, {
         title: "Remotebox Shell",
         description:
           "A bash shell on your personal Linux machines.",
-        instructions:
-          "Read the packaged `remotebox` skill before running commands.",
       },
     ),
   }),
