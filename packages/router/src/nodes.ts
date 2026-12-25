@@ -38,7 +38,7 @@ const checkConnected = Effect.fnUntraced(function* (
 /** How the router talks to each machine's daemon. */
 export class Nodes extends Context.Service<Nodes>()("@remotebox/router/Nodes", {
   make: Effect.fn("Nodes.make")(function* (env: Env) {
-    const { nodeClientId, nodeClientSecret, nodeHost, vpcNodes } =
+    const { nodeClientId, nodeClientSecret, tunnelHost, vpcNodes } =
       yield* RouterConfig;
     const registry = yield* Registry;
     const http = (yield* HttpClient.HttpClient).pipe(
@@ -52,11 +52,11 @@ export class Nodes extends Context.Service<Nodes>()("@remotebox/router/Nodes", {
       ].toSorted();
     });
 
-    const overTunnel = (node: string) =>
+    const overTunnel = (tunnelId: string) =>
       http.pipe(
         HttpClient.mapRequest(
           flow(
-            HttpClientRequest.prependUrl(`https://${nodeHost(node)}`),
+            HttpClientRequest.prependUrl(`https://${tunnelHost(tunnelId)}`),
             HttpClientRequest.setHeaders({
               "cf-access-client-id": nodeClientId,
               "cf-access-client-secret": Redacted.value(nodeClientSecret),
@@ -80,8 +80,9 @@ export class Nodes extends Context.Service<Nodes>()("@remotebox/router/Nodes", {
 
     /** A client for the node's daemon. None if there is no such node. */
     const connect = Effect.fn("Nodes.connect")(function* (node: string) {
-      if (Option.isSome(yield* registry.findNode(node))) {
-        return Option.some(overTunnel(node));
+      const enrolled = yield* registry.findNode(node);
+      if (Option.isSome(enrolled)) {
+        return Option.some(overTunnel(enrolled.value.tunnelId));
       }
       return vpcNodes.includes(node)
         ? Option.some(overVpc(node))

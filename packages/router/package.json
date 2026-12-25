@@ -10,7 +10,8 @@
     "@distilled.cloud/cloudflare": "1.0.0-rc.23",
     "@effect/sql-d1": "^4.2.1",
     "@remotebox/protocol": "workspace:*",
-    "effect": "^4.2.1"
+    "effect": "^4.2.1",
+    "hono": "^5.0.5"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "latest"

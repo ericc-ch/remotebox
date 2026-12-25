@@ -24,7 +24,7 @@ export class RouterConfig extends Context.Service<RouterConfig>()(
     make: Effect.gen(function* () {
       const config = yield* Config.all({
         defaultNode: Config.NonEmptyString("DEFAULT_NODE"),
-        /** What follows the node name in its hostname, such as `-remotebox.example.com`. */
+        /** What follows the tunnel's ID in a machine's hostname, such as `-remotebox.example.com`. */
         nodeHostSuffix: Config.NonEmptyString("NODE_HOST_SUFFIX"),
         tunnelPrefix: Config.NonEmptyString("TUNNEL_PREFIX"),
         accountId: Config.NonEmptyString("ACCOUNT_ID"),
@@ -43,7 +43,11 @@ export class RouterConfig extends Context.Service<RouterConfig>()(
       });
       return {
         ...config,
-        nodeHost: (node: string) => `${node}${config.nodeHostSuffix}`,
+        /**
+         * Named after the tunnel, not the node: Cloudflare keeps sending a
+         * hostname to its old tunnel for a while after it is pointed at a new one.
+         */
+        tunnelHost: (tunnelId: string) => `${tunnelId}${config.nodeHostSuffix}`,
       };
     }),
   },

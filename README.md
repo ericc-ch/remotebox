@@ -29,8 +29,9 @@ agent -> Access -> router Worker -> Access -> tunnel -> cloudflared -> daemon
 ```
 
 - **`packages/daemon`**: the `remotebox` binary. It enrolls the machine, runs `cloudflared` as a child process, and serves `/health`, `/exec`, `/dl/:token` and `/ul/:token` on `127.0.0.1:4891`. It also serves its own subcommands (`share`, `receive`, `jobs`, `job`) on a user-only Unix socket. Agents run those through `shell.exec`.
-- **`packages/router`**: a Worker at `https://remotebox.example.com`. It looks machines up in D1 and proxies `/nodes/:node/*`, `/dl/:node/:token` and `/ul/:node/:token` to `https://<node>-remotebox.example.com`. It also handles enrollment, creating each machine's tunnel and DNS record through Cloudflare's API.
+- **`packages/router`**: a Worker at `https://remotebox.example.com`. It looks machines up in D1 and proxies `/nodes/:node/*`, `/dl/:node/:token` and `/ul/:node/:token` to `https://<tunnel-id>-remotebox.example.com`. It also handles enrollment, creating each machine's tunnel and DNS record through Cloudflare's API. Every enrollment gets a new hostname, because Cloudflare keeps sending an old one to its old tunnel for a while.
 - **`packages/protocol`**: the enrollment API, defined once with Effect's `HttpApi`. The router implements it and the daemon calls it.
+- **`packages/e2e`**: the tests. They run the real binary in containers against a deployed stage.
 - **`packages/executor`**: an Executor app exposing one tool, `shell.exec`, with an optional `node`.
 - **`alchemy.run.ts`**: the infrastructure for all of it, plus a tunnel, WAF and rate limits for a machine that runs T3 Code. Adding a machine doesn't involve it.
 
@@ -80,6 +81,11 @@ Connect your **Remotebox** account in Executor via **Sign in with Cloudflare Acc
 ```bash
 bun run typecheck
 bun run lint
-bun run test
 bun run build   # dist/remotebox
+```
+
+The tests need Docker, `cloudflared` and a deployed stage, and open the browser if you aren't signed in to it. They use the node name `devbox`, so don't point them at a stage where that is a real machine:
+
+```bash
+REMOTEBOX_E2E_URL=https://remotebox-dev.example.com bun run test
 ```

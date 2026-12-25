@@ -4,6 +4,8 @@ import * as ZeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { RouterConfig } from "./config.ts";
@@ -23,31 +25,47 @@ export class CloudflareError extends Schema.TaggedError<CloudflareError, { reado
 const failedTo = (action: string) =>
   Effect.mapError((cause: unknown) => new CloudflareError({ action, cause }));
 
-/** The tunnels and DNS records behind the machines' hostnames. */
+/** The machines' tunnels, each with its own hostname. */
 export class Cloudflare extends Context.Service<Cloudflare>()(
   "@remotebox/router/Cloudflare",
   {
     make: Effect.gen(function* () {
-      const { accountId, zoneId, tunnelPrefix, nodeHost } = yield* RouterConfig;
+      const { accountId, zoneId, tunnelPrefix, tunnelHost } = yield* RouterConfig;
       const random = yield* SecureRandom.SecureRandom;
       const postTunnel = yield* ZeroTrust.createTunnelCloudflared;
       const configureTunnel = yield* ZeroTrust.putTunnelCloudflaredConfiguration;
       const getToken = yield* ZeroTrust.getTunnelCloudflaredToken;
       const removeTunnel = yield* ZeroTrust.deleteTunnelCloudflared;
+      const cascadingHttp = (yield* HttpClient.HttpClient).pipe(
+        HttpClient.mapRequest(HttpClientRequest.setUrlParam("cascade", "true")),
+      );
       const listRecords = yield* Dns.listRecords;
       const createRecord = yield* Dns.createRecord;
-      const patchRecord = yield* Dns.patchRecord;
       const deleteRecord = yield* Dns.deleteRecord;
 
-      /** Also disconnects a machine that is still using it. A tunnel already gone is fine. */
-      const deleteTunnel = Effect.fn("Cloudflare.deleteTunnel")(
-        function* (tunnelId: string) {
-          yield* removeTunnel({ accountId, tunnelId });
-        },
-        Effect.catchTag("NotFound", () => Effect.void),
-        failedTo("delete the tunnel"),
-      );
+      /**
+       * Also disconnects a machine that is still using it, and removes its
+       * hostname. A tunnel already gone is fine.
+       */
+      const deleteTunnel = Effect.fn("Cloudflare.deleteTunnel")(function* (
+        tunnelId: string,
+      ) {
+        const { result } = yield* listRecords({
+          zoneId,
+          name: { exact: tunnelHost(tunnelId) },
+        });
+        yield* Effect.forEach(result, ({ id }) =>
+          deleteRecord({ zoneId, dnsRecordId: id }),
+        );
+        yield* removeTunnel({ accountId, tunnelId }).pipe(
+          // Without cascade, which the SDK has no option for, Cloudflare refuses
+          // to delete a tunnel that a machine is connected to.
+          Effect.provideService(HttpClient.HttpClient, cascadingHttp),
+          Effect.catchTag("NotFound", () => Effect.void),
+        );
+      }, failedTo("delete the tunnel"));
 
+      /** With its own hostname, which leads to the daemon. */
       const createTunnel = Effect.fn("Cloudflare.createTunnel")(function* (
         node: string,
       ) {
@@ -59,16 +77,30 @@ export class Cloudflare extends Context.Service<Cloudflare>()(
           configSrc: "cloudflare",
         });
         const tunnelId = yield* Effect.fromNullishOr(id);
+        const hostname = tunnelHost(tunnelId);
         yield* configureTunnel({
           accountId,
           tunnelId,
           config: {
             ingress: [
-              { hostname: nodeHost(node), service: DAEMON_SERVICE },
+              { hostname, service: DAEMON_SERVICE },
               { service: "http_status:404" },
             ],
           },
-        }).pipe(Effect.onError(() => Effect.ignore(deleteTunnel(tunnelId))));
+        }).pipe(
+          Effect.andThen(
+            createRecord({
+              zoneId,
+              type: "CNAME",
+              name: hostname,
+              content: `${tunnelId}.cfargotunnel.com`,
+              proxied: true,
+              ttl: 1,
+              comment: `Remotebox machine ${node}`,
+            }),
+          ),
+          Effect.onError(() => Effect.ignore(deleteTunnel(tunnelId))),
+        );
         return tunnelId;
       }, failedTo("create a tunnel"));
 
@@ -79,51 +111,7 @@ export class Cloudflare extends Context.Service<Cloudflare>()(
         failedTo("read the tunnel's token"),
       );
 
-      const findRecord = Effect.fn("Cloudflare.findRecord")(function* (
-        node: string,
-      ) {
-        const { result } = yield* listRecords({
-          zoneId,
-          type: "CNAME",
-          name: { exact: nodeHost(node) },
-        });
-        return result[0]?.id;
-      });
-
-      const pointDnsAtTunnel = Effect.fn("Cloudflare.pointDnsAtTunnel")(
-        function* (node: string, tunnelId: string) {
-          const record = {
-            zoneId,
-            type: "CNAME",
-            name: nodeHost(node),
-            content: `${tunnelId}.cfargotunnel.com`,
-            proxied: true,
-            ttl: 1,
-          };
-          const dnsRecordId = yield* findRecord(node);
-          yield* dnsRecordId === undefined
-            ? createRecord(record)
-            : patchRecord({ ...record, dnsRecordId });
-        },
-        failedTo("set the DNS record"),
-      );
-
-      const deleteDns = Effect.fn("Cloudflare.deleteDns")(function* (
-        node: string,
-      ) {
-        const dnsRecordId = yield* findRecord(node);
-        if (dnsRecordId !== undefined) {
-          yield* deleteRecord({ zoneId, dnsRecordId });
-        }
-      }, failedTo("delete the DNS record"));
-
-      return {
-        createTunnel,
-        getTunnelToken,
-        deleteTunnel,
-        pointDnsAtTunnel,
-        deleteDns,
-      };
+      return { createTunnel, getTunnelToken, deleteTunnel };
     }),
   },
 ) {

@@ -10,7 +10,8 @@ import { Cloudflare } from "./cloudflare.ts";
 import { RouterConfig } from "./config.ts";
 import { type Node, Registry } from "./registry.ts";
 
-const MAX_DNS_LABEL = 63;
+/** The same rules as a hostname, which is the default name. */
+const NODE_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 /** No vowels, so codes don't spell words, and nothing that reads like something else. */
 const CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
 const CODE_LENGTH = 8;
@@ -29,7 +30,7 @@ export class Enrollment extends Context.Service<Enrollment>()(
   "@remotebox/router/Enrollment",
   {
     make: Effect.gen(function* () {
-      const { access, nodeHost } = yield* RouterConfig;
+      const { access } = yield* RouterConfig;
       const cloudflare = yield* Cloudflare;
       const registry = yield* Registry;
       const random = yield* SecureRandom.SecureRandom;
@@ -48,11 +49,7 @@ export class Enrollment extends Context.Service<Enrollment>()(
       );
 
       const start = Effect.fn("Enrollment.start")(function* (node: string) {
-        const [label = ""] = nodeHost(node).split(".", 1);
-        if (
-          !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(node) ||
-          label.length > MAX_DNS_LABEL
-        ) {
+        if (!NODE_NAME.test(node)) {
           return yield* new InvalidNodeName({ node });
         }
         const deviceCode = Hex.encode(yield* random.randomBytes(32));
@@ -78,8 +75,8 @@ export class Enrollment extends Context.Service<Enrollment>()(
       });
 
       /**
-       * Gives the node a fresh tunnel and sends its hostname there. A machine that
-       * held the name before keeps the old tunnel's token, so that tunnel is deleted.
+       * Gives the node a fresh tunnel. A machine that held the name before keeps
+       * the old tunnel's token, so that tunnel is deleted.
        */
       const provision = Effect.fn("Enrollment.provision")(function* (
         name: string,
@@ -91,7 +88,6 @@ export class Enrollment extends Context.Service<Enrollment>()(
           const tokenHash = yield* hash(
             yield* cloudflare.getTunnelToken(tunnelId),
           );
-          yield* cloudflare.pointDnsAtTunnel(name, tunnelId);
           yield* registry.finishApproval(userCode, {
             name,
             tunnelId,
@@ -126,7 +122,6 @@ export class Enrollment extends Context.Service<Enrollment>()(
       });
 
       const remove = Effect.fn("Enrollment.remove")(function* (node: Node) {
-        yield* cloudflare.deleteDns(node.name);
         yield* cloudflare.deleteTunnel(node.tunnelId);
         yield* registry.forgetNode(node);
       });

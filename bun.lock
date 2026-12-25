@@ -24,6 +24,15 @@
         "effect": "^4.2.1",
       },
     },
+    "packages/e2e": {
+      "name": "@remotebox/e2e",
+      "version": "0.1.0",
+      "dependencies": {
+        "@effect/platform-bun": "^4.2.1",
+        "@remotebox/protocol": "workspace:*",
+        "effect": "^4.2.1",
+      },
+    },
     "packages/executor": {
       "name": "remotebox-executor",
       "version": "0.1.0",
@@ -46,6 +55,7 @@
         "@effect/sql-d1": "^4.2.1",
         "@remotebox/protocol": "workspace:*",
         "effect": "^4.2.1",
+        "hono": "^5.0.5",
       },
       "devDependencies": {
         "@cloudflare/workers-types": "latest",
@@ -193,6 +203,8 @@
 
     "@remotebox/daemon": ["@remotebox/daemon@workspace:packages/daemon"],
 
+    "@remotebox/e2e": ["@remotebox/e2e@workspace:packages/e2e"],
+
     "@remotebox/protocol": ["@remotebox/protocol@workspace:packages/protocol"],
 
     "@remotebox/router": ["@remotebox/router@workspace:packages/router"],
@@ -310,6 +322,8 @@
     "get-caller-file": ["get-caller-file@2.0.5", "", {}, "sha512-DyFP3BM/3YHTQOCUL/w0OZHR0lpKeGrxotcHWcqNEdnltqFwXVfhEBQ94eIo34AfQpo0rGki4cyIiftY06h2Fg=="],
 
     "get-east-asian-width": ["get-east-asian-width@1.7.0", "", {}, "sha512-XjH1AECxf0giL2V1aU8vKyRR2ppRUb5c0EvT7zuJTokQ74bNo52zOtghqdWIqrhUD79fo3x0WfKZdOqxF6LG1Q=="],
+
+    "hono": ["hono@5.0.5", "", {}, "sha512-mvf36xYOsOlniL5LK7y1wyFKoF3YjoMDn82/IXNgTsYy9XXkpgr3/sfasrgo+ezNMwFjdS9uTOIjiHvtSztumw=="],
 
     "magic-string": ["magic-string@0.30.21", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.5" } }, "sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ=="],
 

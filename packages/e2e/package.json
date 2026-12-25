@@ -1,0 +1,11 @@
+{
+  "name": "@remotebox/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-bun": "^4.2.1",
+    "@remotebox/protocol": "workspace:*",
+    "effect": "^4.2.1"
+  }
+}
