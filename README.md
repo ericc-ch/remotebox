@@ -47,9 +47,14 @@ agent -> Access -> router Worker -> Access -> tunnel -> cloudflared -> daemon
 
 Create `~/.config/remotebox/config.json` from [`config.example.json`](config.example.json). `nodes` is only for machines that run T3 Code. `defaultNode` is the machine used when a call names none.
 
+The router creates tunnels and DNS records with its own Cloudflare API token. Make one with **Cloudflare Tunnel: Edit** on the account and **DNS: Edit** on the zone, and put it in `.env`:
+
+```bash
+REMOTEBOX_ENROLL_TOKEN="<token>"
+```
+
 ```bash
 bun install
-bunx alchemy profile edit   # needs the "Account API Token Provisioning" scope
 bun run infra:plan
 bun run infra:deploy
 ```

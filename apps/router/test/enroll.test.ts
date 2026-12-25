@@ -85,12 +85,14 @@ let sqlite: Database;
 let cloudflare: FakeCloudflare;
 let env: Env;
 let allowed: boolean;
+let kept: Array<Promise<unknown>>;
 
 beforeEach(() => {
   sqlite = new Database(":memory:");
   sqlite.exec(readFileSync(MIGRATION, "utf8"));
   cloudflare = new FakeCloudflare();
   allowed = true;
+  kept = [];
   globalThis.fetch = Object.assign(cloudflare.fetch, {
     preconnect: realFetch.preconnect,
   });
@@ -124,7 +126,10 @@ const send = (path: string, init?: RequestInit, aud = "router-aud") =>
   worker.fetch(
     new Request(`${ORIGIN}${path}`, init) as never,
     env,
-    { access: { aud } } as unknown as ExecutionContext,
+    {
+      access: { aud },
+      waitUntil: (work: Promise<unknown>) => kept.push(work),
+    } as unknown as ExecutionContext,
   );
 
 async function device(action: string, body: unknown) {
@@ -209,8 +214,26 @@ test("a double click creates one tunnel", async () => {
     submit("approve", fields),
     submit("approve", fields),
   ]);
-  expect(answers.map((answer) => answer.status).toSorted()).toEqual([200, 404]);
+  const pages = await Promise.all(answers.map((answer) => answer.text()));
+  expect(pages[0]).toContain("laptop added");
+  expect(pages[1]).toContain("Adding laptop...");
   expect(cloudflare.tunnels.size).toBe(1);
+});
+
+test("approval outlives the browser's request", async () => {
+  const { body } = await device("start", { node: "laptop" });
+  void submit("approve", { code: body["userCode"] ?? "" });
+  while (kept.length === 0) await Bun.sleep(1);
+  await Promise.all(kept);
+  expect(cloudflare.dns.size).toBe(1);
+});
+
+test("the link still says so after the machine was added", async () => {
+  const { body } = await device("start", { node: "laptop" });
+  await submit("approve", { code: body["userCode"] ?? "" });
+  await device("poll", { deviceCode: body["deviceCode"] });
+  const page = await send(`/enroll?code=${body["userCode"]}`);
+  expect(await page.text()).toContain("laptop added");
 });
 
 test("expired and denied codes are closed", async () => {

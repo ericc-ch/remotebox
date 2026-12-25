@@ -35,6 +35,8 @@ const envConfig = Config.all({
   xdgConfigHome: Config.option(Config.String("XDG_CONFIG_HOME")),
   home: Config.String("HOME"),
   ownerEmailOverride: Config.option(Config.String("REMOTEBOX_OWNER_EMAIL")),
+  /** What the router creates tunnels and DNS records with. */
+  enrollToken: Config.Redacted("REMOTEBOX_ENROLL_TOKEN"),
   enableDcr: Config.Boolean("REMOTEBOX_ENABLE_DCR").pipe(
     Config.withDefault(true),
   ),
@@ -246,29 +248,6 @@ export default Alchemy.Stack(
       policies: [allowRouter],
     });
 
-    const enrollToken = yield* Cloudflare.ApiToken.AccountApiToken(
-      "EnrollToken",
-      {
-        name: `remotebox-${stack.stage}-enroll`,
-        policies: [
-          {
-            effect: "allow",
-            permissionGroups: ["Cloudflare Tunnel Write"],
-            resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
-          },
-          {
-            effect: "allow",
-            permissionGroups: ["DNS Write"],
-            resources: zone.zoneId.pipe(
-              Output.map((zoneId) => ({
-                [`com.cloudflare.api.account.zone.${zoneId}`]: "*",
-              })),
-            ),
-          },
-        ],
-      },
-    );
-
     const database = yield* Cloudflare.D1.Database("Registry", {
       name: `remotebox-${stack.stage}`,
       migrations: "./migrations",
@@ -294,7 +273,7 @@ export default Alchemy.Stack(
         TUNNEL_PREFIX: `remotebox-${stack.stage}`,
         ACCOUNT_ID: accountId,
         ZONE_ID: zone.zoneId,
-        CLOUDFLARE_API_TOKEN: enrollToken.value,
+        CLOUDFLARE_API_TOKEN: env.enrollToken,
         ACCESS_ISSUER: `https://${cfg.accessTeam}`,
         ACCESS_AUD: application.aud,
         ACCESS_EMAIL: ownerEmail,

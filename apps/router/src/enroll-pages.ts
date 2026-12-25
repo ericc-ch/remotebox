@@ -13,7 +13,12 @@ ul{padding:0}`;
 const escapeHtml = (text: string): string =>
   text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
-function page(title: string, body: string, status = 200): Response {
+function page(
+  title: string,
+  body: string,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><style>${STYLE}</style><h1>${escapeHtml(title)}</h1>${body}</html>`;
   return new Response(html, {
     status,
@@ -24,6 +29,7 @@ function page(title: string, body: string, status = 200): Response {
         "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       // no-referrer would also blank the Origin header the forms are checked by.
       "referrer-policy": "same-origin",
+      ...headers,
     },
   });
 }
@@ -47,6 +53,11 @@ export const approvePage = (
         : ""
     }${button("approve", "code", userCode, "Approve")} ${button("deny", "code", userCode, "Deny")}`,
   );
+
+export const addingPage = (node: string, userCode: string) =>
+  page(`Adding ${node}...`, "<p>This takes a few seconds.</p>", 200, {
+    refresh: `2; url=/enroll?code=${userCode}`,
+  });
 
 export const approvedPage = (node: string) =>
   messagePage(

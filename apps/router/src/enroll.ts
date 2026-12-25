@@ -1,6 +1,7 @@
 import { getTunnelToken } from "./cloudflare.ts";
 import { type Env, jsonResponse, nodeHost } from "./env.ts";
 import {
+  addingPage,
   approvePage,
   approvedPage,
   managePage,
@@ -19,6 +20,7 @@ interface EnrollmentRow {
   readonly user_code: string;
   readonly node: string;
   readonly status: "pending" | "approving" | "approved";
+  /** Set from approval until the machine picks up its config. */
   readonly tunnel_id: string | null;
 }
 
@@ -115,13 +117,14 @@ async function poll(request: Request, env: Env): Promise<Response> {
     .bind(deviceHash, Date.now())
     .first<EnrollmentRow>();
   if (row === null) return jsonResponse({ status: "closed" });
-  if (row.tunnel_id === null) return jsonResponse({ status: "pending" });
+  if (row.status !== "approved") return jsonResponse({ status: "pending" });
+  if (row.tunnel_id === null) return jsonResponse({ status: "closed" });
 
-  // Fetched first, so a failed call to Cloudflare can be retried. Deleting the
-  // row is what makes the pickup happen once.
+  // Fetched first, so a failed call to Cloudflare can be retried. Clearing
+  // tunnel_id is what makes the pickup happen once.
   const tunnelToken = await getTunnelToken(env, row.tunnel_id);
   const taken = await env.DB.prepare(
-    "DELETE FROM enrollments WHERE device_hash = ? RETURNING node",
+    "UPDATE enrollments SET tunnel_id = NULL WHERE device_hash = ? AND tunnel_id IS NOT NULL RETURNING node",
   )
     .bind(deviceHash)
     .first();
@@ -185,19 +188,30 @@ export async function handleDevice(
   }
 }
 
-const findPending = (env: Env, userCode: string) =>
-  env.DB.prepare(
-    "SELECT * FROM enrollments WHERE user_code = ? AND status = 'pending' AND expires_at > ?",
+/** Where an enrollment stands, for the owner. Also what a second click or a refresh shows. */
+async function enrollmentPage(env: Env, userCode: string): Promise<Response> {
+  const row = await env.DB.prepare(
+    "SELECT * FROM enrollments WHERE user_code = ? AND expires_at > ?",
   )
     .bind(userCode, Date.now())
     .first<EnrollmentRow>();
-
-const expiredPage = () =>
-  messagePage(
-    "Code not found",
-    "It may have expired or been used. Run remotebox again for a new one.",
-    404,
-  );
+  switch (row?.status) {
+    case undefined:
+      return messagePage(
+        "Code not found",
+        "It may have expired. Run remotebox again for a new one.",
+        404,
+      );
+    case "pending": {
+      const replaces = (await findNode(env, row.node)) !== null;
+      return approvePage(row.node, row.user_code, replaces);
+    }
+    case "approving":
+      return addingPage(row.node, row.user_code);
+    case "approved":
+      return approvedPage(row.node);
+  }
+}
 
 async function approve(env: Env, userCode: string): Promise<Response> {
   // Claiming the row means a double click can't create two tunnels.
@@ -206,7 +220,7 @@ async function approve(env: Env, userCode: string): Promise<Response> {
   )
     .bind(userCode, Date.now())
     .first<{ readonly node: string }>();
-  if (claimed === null) return expiredPage();
+  if (claimed === null) return enrollmentPage(env, userCode);
 
   try {
     await provisionNode(env, claimed.node, userCode);
@@ -226,6 +240,12 @@ async function approve(env: Env, userCode: string): Promise<Response> {
   return approvedPage(claimed.node);
 }
 
+/** Lets the work finish when the browser goes away, as it does on a double click. */
+function finish<A>(ctx: ExecutionContext, work: Promise<A>): Promise<A> {
+  ctx.waitUntil(work);
+  return work;
+}
+
 /** The owner's side, behind Access. */
 export async function handleOwner(
   request: Request,
@@ -241,13 +261,7 @@ export async function handleOwner(
   if (request.method === "GET" && url.pathname === "/enroll") {
     const code = url.searchParams.get("code");
     if (code === null) return managePage(await listNodes(env));
-    const row = await findPending(env, normalizeUserCode(code));
-    if (row === null) return expiredPage();
-    return approvePage(
-      row.node,
-      row.user_code,
-      (await findNode(env, row.node)) !== null,
-    );
+    return enrollmentPage(env, normalizeUserCode(code));
   }
 
   if (request.method !== "POST") return messagePage("Not found", "", 404);
@@ -259,7 +273,7 @@ export async function handleOwner(
 
   switch (url.pathname) {
     case "/enroll/approve":
-      return approve(env, field("code"));
+      return finish(ctx, approve(env, field("code")));
     case "/enroll/deny":
       await env.DB.prepare(
         "DELETE FROM enrollments WHERE user_code = ? AND status = 'pending'",
@@ -269,7 +283,7 @@ export async function handleOwner(
       return messagePage("Denied", "The machine was not added.");
     case "/enroll/remove": {
       const node = await findNode(env, field("node"));
-      if (node !== null) await removeNode(env, node);
+      if (node !== null) await finish(ctx, removeNode(env, node));
       return Response.redirect(`${url.origin}/enroll`, 303);
     }
     default:
