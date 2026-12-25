@@ -12,6 +12,7 @@ import { ApiLive } from "./api.ts";
 import { DaemonConfig } from "./config.ts";
 import { DownloadRouteLive, DownloadStore } from "./downloads.ts";
 import { JobManager } from "./jobs.ts";
+import { LocalLive } from "./local.ts";
 import { MediaReader } from "./media.ts";
 import { UploadRouteLive, UploadStore } from "./uploads.ts";
 
@@ -41,10 +42,16 @@ const JwksLive = Layer.unwrap(
 
 const RoutesLive = Layer.mergeAll(ApiLive, DownloadRouteLive, UploadRouteLive);
 
-const AppLive = HttpRouter.serve(RoutesLive).pipe(
+const PublicLive = HttpRouter.serve(RoutesLive).pipe(
   Layer.provide(ServerLive),
   Layer.provide(JwksLive),
   Layer.provide(Signature.layerWebCrypto),
+);
+
+// The public port binds first, so a second daemon on it fails before it can
+// replace the running daemon's socket.
+const AppLive = LocalLive.pipe(
+  Layer.provideMerge(PublicLive),
   Layer.provide(JobManager.layer),
   Layer.provide(MediaReader.layer),
   Layer.provide(DownloadStore.layer),

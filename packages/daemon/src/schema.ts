@@ -120,6 +120,23 @@ export const MintUploadResponse = Schema.Struct({
 });
 export type MintUploadResponse = typeof MintUploadResponse.Type;
 
+export const ShareResponse = Schema.Struct({
+  url: Schema.String,
+  path: Schema.String,
+  mimeType: Schema.String,
+  bytes: Schema.Int,
+  expiresAt: Schema.Int,
+});
+export type ShareResponse = typeof ShareResponse.Type;
+
+export const ReceiveResponse = Schema.Struct({
+  url: Schema.String,
+  path: Schema.String,
+  maxBytes: Schema.Int,
+  expiresAt: Schema.Int,
+});
+export type ReceiveResponse = typeof ReceiveResponse.Type;
+
 export const UploadCompletedResponse = Schema.Struct({
   ok: Schema.Literal(true),
   path: Schema.String,

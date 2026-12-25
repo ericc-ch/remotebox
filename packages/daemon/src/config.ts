@@ -8,6 +8,9 @@ import * as Path from "effect/Path";
 export interface DaemonConfigShape {
   readonly host: string;
   readonly port: number;
+  readonly socketPath: string;
+  readonly publicUrl: Option.Option<string>;
+  readonly nodeName: Option.Option<string>;
   readonly cfAccessIssuer: string;
   readonly cfAccessAud: ReadonlyArray<string>;
   readonly cfAccessEmail: string;
@@ -27,9 +30,22 @@ export interface DaemonConfigShape {
   readonly maxUploadTtlSeconds: number;
 }
 
+/** Path of the user-only socket between the daemon and the `remotebox` CLI. */
+export const socketPathConfig = Config.String("REMOTEBOX_SOCKET").pipe(
+  Config.orElse(() =>
+    Config.String("XDG_RUNTIME_DIR").pipe(
+      Config.withDefault(`/run/user/${process.getuid?.() ?? 0}`),
+      Config.map((runtimeDir) => `${runtimeDir}/remotebox/daemon.sock`),
+    ),
+  ),
+);
+
 const rawConfig = Config.all({
   host: Config.String("REMOTEBOX_HOST").pipe(Config.withDefault("127.0.0.1")),
   port: Config.Port("REMOTEBOX_PORT").pipe(Config.withDefault(4891)),
+  socketPath: socketPathConfig,
+  publicUrl: Config.option(Config.String("REMOTEBOX_PUBLIC_URL")),
+  nodeName: Config.option(Config.String("REMOTEBOX_NODE")),
   cfAccessIssuer: Config.String("CF_ACCESS_ISSUER"),
   cfAccessAud: Config.String("CF_ACCESS_AUD"),
   cfAccessEmail: Config.String("CF_ACCESS_EMAIL"),
@@ -93,6 +109,9 @@ export class DaemonConfig extends Context.Service<
       return {
         host: cfg.host,
         port: cfg.port,
+        socketPath: cfg.socketPath,
+        publicUrl: Option.map(cfg.publicUrl, (url) => url.replace(/\/+$/, "")),
+        nodeName: cfg.nodeName,
         cfAccessIssuer: cfg.cfAccessIssuer.replace(/\/+$/, ""),
         cfAccessAud: cfg.cfAccessAud
           .split(",")
