@@ -19,6 +19,7 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Schema from "effect/Schema";
 import { socketPathConfig } from "./config.ts";
 import { DaemonLive } from "./daemon.ts";
+import { version } from "../package.json";
 import { EnrollFailed, enroll, leave } from "./enroll.ts";
 import { LocalApi } from "./local-api.ts";
 import {
@@ -503,7 +504,7 @@ const remotebox = Command.make("remotebox", enrollFlags, run).pipe(
   ]),
 );
 
-Command.run(remotebox, { version: "0.1.0" }).pipe(
+Command.run(remotebox, { version }).pipe(
   Effect.provide([
     BunServices.layer,
     FetchHttpClient.layer,
