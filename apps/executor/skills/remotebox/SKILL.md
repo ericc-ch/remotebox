@@ -21,4 +21,4 @@ remotebox job <id> kill         stop it
 - **Slow commands:** a command still running after `waitMs` (15 seconds by default, 60 at most) keeps going as a job. Pass `waitMs: 0` for servers and long builds, then check with `remotebox job <id> tail`.
 - **Long output:** the reply keeps the last 32 KB. The rest is in the file at `logPath`, so search it with `rg` instead of printing it.
 - **Offline machines:** `shell.exec` fails with an error that names the machine.
-- **Approval:** risky commands (`sudo`, `rm -rf`, force pushes) and `remotebox job <id> input` ask the user first.
+- **Approval:** risky commands (`sudo`, `rm -rf`, force pushes) and `remotebox job <id> input` are flagged for the user's approval. Some Executor connections approve them automatically, so get the user's yes yourself before anything destructive.
