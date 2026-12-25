@@ -13,6 +13,7 @@ const RISKY_PATTERNS: ReadonlyArray<RegExp> = [
   /\b(chmod|chown)\b[^\n]*(-R|--recursive)/i,
   /(\.ssh\/|\/etc\/shadow|\/etc\/sudoers)/i,
   /\|\s*(ba)?sh\b/i,
+  /\bremotebox\b[^\n]*\bjob\b[^\n]*\binput\b/i,
 ];
 
 export const approveShellExec: Approval<{ readonly command: string }> = ({
@@ -25,7 +26,3 @@ export const approveShellExec: Approval<{ readonly command: string }> = ({
   }
   return "approved";
 };
-
-export const approveJobAction: Approval<{ readonly action: string }> = ({
-  toolInput,
-}) => (toolInput.action === "stdin" ? "user-approval" : "approved");
