@@ -6,6 +6,12 @@
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
+  "dependencies": {
+    "@distilled.cloud/cloudflare": "1.0.0-rc.23",
+    "@effect/sql-d1": "^4.2.1",
+    "@remotebox/protocol": "workspace:*",
+    "effect": "^4.2.1"
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "latest"
   }

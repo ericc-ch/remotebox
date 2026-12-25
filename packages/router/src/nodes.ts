@@ -1,78 +1,95 @@
-import {
-  createTunnel,
-  deleteDnsRecord,
-  deleteTunnel,
-  getTunnelToken,
-  pointDnsAtTunnel,
-} from "./cloudflare.ts";
-import { sha256Hex } from "./crypto.ts";
-import { type Env, nodeHost } from "./env.ts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import { flow } from "effect/Function";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import { type Env, RouterConfig } from "./config.ts";
+import { Registry } from "./registry.ts";
 
-export interface NodeRow {
-  readonly name: string;
-  readonly tunnel_id: string;
-  /** Lets the machine prove who it is when it leaves. */
-  readonly token_hash: string;
-  readonly created_at: number;
-}
+const DAEMON_ORIGIN = "http://127.0.0.1:4891";
 
-export const findNode = (env: Env, name: string): Promise<NodeRow | null> =>
-  env.DB.prepare("SELECT * FROM nodes WHERE name = ?")
-    .bind(name)
-    .first<NodeRow>();
+export class NodeUnreachable extends Schema.TaggedError<NodeUnreachable, { readonly brand: unique symbol }>()(
+  "NodeUnreachable",
+  { message: Schema.String },
+) {}
 
-export async function listNodes(env: Env): Promise<ReadonlyArray<NodeRow>> {
-  const { results } = await env.DB.prepare(
-    "SELECT * FROM nodes ORDER BY name",
-  ).all<NodeRow>();
-  return results;
-}
+/** The daemon sends neither of these, so they come from Cloudflare. */
+const checkConnected = Effect.fnUntraced(function* (
+  response: HttpClientResponse.HttpClientResponse,
+) {
+  const message =
+    response.status === 530
+      ? "the machine is not connected"
+      : response.status >= 300 && response.status < 400
+        ? "Access refused the router"
+        : undefined;
+  if (message === undefined) return response;
+  // An unread body keeps its connection open.
+  yield* Effect.ignore(response.arrayBuffer);
+  return yield* new NodeUnreachable({ message });
+});
 
-/**
- * Gives the node a fresh tunnel and sends its hostname there. A machine that
- * held the name before keeps the old tunnel's token, so that tunnel is deleted.
- */
-export async function provisionNode(
-  env: Env,
-  name: string,
-  userCode: string,
-): Promise<void> {
-  const previous = await findNode(env, name);
-  const host = nodeHost(env, name);
-  const tunnelId = await createTunnel(env, name, host);
-  try {
-    const tokenHash = await sha256Hex(await getTunnelToken(env, tunnelId));
-    await pointDnsAtTunnel(env, host, tunnelId);
-    await env.DB.batch([
-      env.DB.prepare(
-        "INSERT INTO nodes (name, tunnel_id, token_hash, created_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO UPDATE SET tunnel_id = ?2, token_hash = ?3, created_at = ?4",
-      ).bind(name, tunnelId, tokenHash, Date.now()),
-      env.DB.prepare(
-        "UPDATE enrollments SET status = 'approved', tunnel_id = ? WHERE user_code = ?",
-      ).bind(tunnelId, userCode),
-    ]);
-  } catch (error) {
-    await deleteTunnel(env, tunnelId);
-    throw error;
-  }
-  if (previous !== null) {
-    // The new machine is in place by now, so this must not report a failure.
-    await deleteTunnel(env, previous.tunnel_id).catch((error: unknown) =>
-      console.error(`Tunnel ${previous.tunnel_id} was left behind`, error),
+/** How the router talks to each machine's daemon. */
+export class Nodes extends Context.Service<Nodes>()("@remotebox/router/Nodes", {
+  make: Effect.fn("Nodes.make")(function* (env: Env) {
+    const { nodeClientId, nodeClientSecret, nodeHost, vpcNodes } =
+      yield* RouterConfig;
+    const registry = yield* Registry;
+    const http = (yield* HttpClient.HttpClient).pipe(
+      HttpClient.transformResponse(Effect.flatMap(checkConnected)),
     );
-  }
-}
 
-export async function removeNode(env: Env, node: NodeRow): Promise<void> {
-  await deleteDnsRecord(env, nodeHost(env, node.name));
-  await deleteTunnel(env, node.tunnel_id);
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM enrollments WHERE tunnel_id = ?").bind(
-      node.tunnel_id,
-    ),
-    env.DB.prepare("DELETE FROM nodes WHERE name = ? AND tunnel_id = ?").bind(
-      node.name,
-      node.tunnel_id,
-    ),
-  ]);
+    const names = Effect.fn("Nodes.names")(function* () {
+      const enrolled = yield* registry.listNodes();
+      return [
+        ...new Set([...enrolled.map(({ name }) => name), ...vpcNodes]),
+      ].toSorted();
+    });
+
+    const overTunnel = (node: string) =>
+      http.pipe(
+        HttpClient.mapRequest(
+          flow(
+            HttpClientRequest.prependUrl(`https://${nodeHost(node)}`),
+            HttpClientRequest.setHeaders({
+              "cf-access-client-id": nodeClientId,
+              "cf-access-client-secret": Redacted.value(nodeClientSecret),
+            }),
+          ),
+        ),
+      );
+
+    const overVpc = (node: string) => {
+      // alchemy.run.ts binds one for each name in NODE_NAMES.
+      const vpc = env[`NODE_${node}`] as Pick<typeof globalThis, "fetch">;
+      return http.pipe(
+        HttpClient.mapRequest(HttpClientRequest.prependUrl(DAEMON_ORIGIN)),
+        HttpClient.transformResponse(
+          Effect.provideService(FetchHttpClient.Fetch, (input, init) =>
+            vpc.fetch(input, init),
+          ),
+        ),
+      );
+    };
+
+    /** A client for the node's daemon. None if there is no such node. */
+    const connect = Effect.fn("Nodes.connect")(function* (node: string) {
+      if (Option.isSome(yield* registry.findNode(node))) {
+        return Option.some(overTunnel(node));
+      }
+      return vpcNodes.includes(node)
+        ? Option.some(overVpc(node))
+        : Option.none();
+    });
+
+    return { names, connect };
+  }),
+}) {
+  static readonly layer = (env: Env) => Layer.effect(this, this.make(env));
 }

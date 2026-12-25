@@ -9,9 +9,9 @@
     "dev": "bun run packages/daemon/src/cli.ts",
     "build": "mkdir -p dist && bun compile --trim packages/daemon/src/cli.ts --outfile dist/remotebox",
     "start": "./dist/remotebox",
-    "typecheck": "bun check --no-script -p packages/daemon/tsconfig.json && bun check --no-script -p packages/router/tsconfig.json && bun check --no-script -p packages/executor/tsconfig.json && bun check --no-script -p tsconfig.infra.json",
+    "typecheck": "bun check --no-script -p packages/protocol/tsconfig.json && bun check --no-script -p packages/daemon/tsconfig.json && bun check --no-script -p packages/router/tsconfig.json && bun check --no-script -p packages/executor/tsconfig.json && bun check --no-script -p tsconfig.infra.json",
     "test": "bun test packages",
-    "lint": "bun lint --no-script && effect-tsgo diagnostics --project tsconfig.infra.json && effect-tsgo diagnostics --project packages/daemon/tsconfig.json",
+    "lint": "bun lint --no-script && effect-tsgo diagnostics --project tsconfig.infra.json && effect-tsgo diagnostics --project packages/protocol/tsconfig.json && effect-tsgo diagnostics --project packages/daemon/tsconfig.json && effect-tsgo diagnostics --project packages/router/tsconfig.json",
     "infra:plan": "bunx alchemy plan --stage prod",
     "infra:deploy": "bunx alchemy deploy --stage prod",
     "infra:destroy": "bunx alchemy destroy --stage prod"

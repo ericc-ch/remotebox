@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Schema from "effect/Schema";
 
 const EXECUTOR_OAUTH_CALLBACK = "https://executor.sh/api/oauth/callback";
@@ -32,8 +33,6 @@ const RemoteboxConfigFromJson = Schema.fromJsonString(RemoteboxConfigSchema);
 
 const envConfig = Config.all({
   configPath: Config.option(Config.String("REMOTEBOX_CONFIG")),
-  xdgConfigHome: Config.option(Config.String("XDG_CONFIG_HOME")),
-  home: Config.String("HOME"),
   ownerEmailOverride: Config.option(Config.String("REMOTEBOX_OWNER_EMAIL")),
   /** What the router creates tunnels and DNS records with. */
   enrollToken: Config.Redacted("REMOTEBOX_ENROLL_TOKEN"),
@@ -54,12 +53,14 @@ export default Alchemy.Stack(
     const path = yield* Path.Path;
     const env = yield* envConfig;
 
-    const configPath = Option.getOrElse(env.configPath, () => {
-      const configHome = Option.getOrElse(env.xdgConfigHome, () =>
-        path.join(env.home, ".config"),
-      );
-      return path.join(configHome, "remotebox", "config.json");
-    });
+    const configPath = Option.isSome(env.configPath)
+      ? env.configPath.value
+      : path.join(
+          yield* UserDirectories.make()
+            .config("remotebox")
+            .pipe(Effect.orDie),
+          "config.json",
+        );
 
     const rawConfig = yield* fs.readFileString(configPath).pipe(Effect.orDie);
     const cfg = yield* Schema.decodeEffect(RemoteboxConfigFromJson)(

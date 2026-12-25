@@ -1,8 +1,11 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import type { Env } from "../src/env.ts";
-import worker from "../src/worker.ts";
+import * as Context from "effect/Context";
+import * as Option from "effect/Option";
+import type { Env } from "../src/config.ts";
+import { AccessAudience } from "../src/owner-routes.ts";
+import { makeRouter } from "../src/router.ts";
 
 const ORIGIN = "https://remotebox.example.com";
 const MIGRATION = new URL(
@@ -14,14 +17,12 @@ const MIGRATION = new URL(
 function makeD1(sqlite: Database) {
   const prepare = (sql: string, args: ReadonlyArray<string | number> = []) => ({
     bind: (...next: ReadonlyArray<string | number>) => prepare(sql, next),
-    first: async () => sqlite.query(sql).get(...args),
     all: async () => ({ results: sqlite.query(sql).all(...args) }),
-    run: async () => sqlite.query(sql).run(...args),
   });
   return {
     prepare: (sql: string) => prepare(sql),
     batch: async (statements: ReadonlyArray<ReturnType<typeof prepare>>) => {
-      for (const statement of statements) await statement.run();
+      return Promise.all(statements.map((statement) => statement.all()));
     },
   };
 }
@@ -75,7 +76,7 @@ class FakeCloudflare {
         );
       }
       if (request.method === "GET") {
-        const name = url.searchParams.get("name") ?? "";
+        const name = url.searchParams.get("name.exact") ?? "";
         return ok(this.dns.has(name) ? [{ id: name }] : []);
       }
       if (request.method === "DELETE") {
@@ -83,6 +84,12 @@ class FakeCloudflare {
         return ok({});
       }
       const body = (await request.json()) as { name: string; content: string };
+      if (request.method === "POST" && this.dns.has(body.name)) {
+        return Response.json(
+          { success: false, errors: [{ code: 81053, message: "taken" }] },
+          { status: 400 },
+        );
+      }
       this.dns.set(body.name, body.content);
     }
     return ok({});
@@ -94,14 +101,13 @@ let sqlite: Database;
 let cloudflare: FakeCloudflare;
 let env: Env;
 let allowed: boolean;
-let kept: Array<Promise<unknown>>;
+let router: ReturnType<typeof makeRouter>;
 
 beforeEach(() => {
   sqlite = new Database(":memory:");
   sqlite.exec(readFileSync(MIGRATION, "utf8"));
   cloudflare = new FakeCloudflare();
   allowed = true;
-  kept = [];
   globalThis.fetch = Object.assign(cloudflare.fetch, {
     preconnect: realFetch.preconnect,
   });
@@ -122,6 +128,7 @@ beforeEach(() => {
     NODE_CLIENT_SECRET: "client-secret",
     NODE_NAMES: [],
   } as unknown as Env;
+  router = makeRouter(env);
 });
 
 afterEach(() => {
@@ -129,18 +136,15 @@ afterEach(() => {
 });
 
 const send = (path: string, init?: RequestInit, aud = "router-aud") =>
-  worker.fetch(
-    new Request(`${ORIGIN}${path}`, init) as never,
-    env,
-    {
-      access: { aud },
-      waitUntil: (work: Promise<unknown>) => kept.push(work),
-    } as unknown as ExecutionContext,
+  router.handler(
+    new Request(`${ORIGIN}${path}`, init),
+    Context.make(AccessAudience, Option.some(aud)),
   );
 
 async function device(action: string, body: unknown) {
   const response = await send(`/enroll/device/${action}`, {
     method: "POST",
+    headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   return {
@@ -228,9 +232,15 @@ test("a double click creates one tunnel", async () => {
 
 test("approval outlives the browser's request", async () => {
   const { body } = await device("start", { node: "laptop" });
-  void submit("approve", { code: body["userCode"] ?? "" });
-  while (kept.length === 0) await Bun.sleep(1);
-  await Promise.all(kept);
+  const browser = new AbortController();
+  const approval = send("/enroll/approve", {
+    method: "POST",
+    headers: { origin: ORIGIN },
+    body: new URLSearchParams({ code: body["userCode"] ?? "" }),
+    signal: browser.signal,
+  });
+  browser.abort();
+  await approval;
   expect(cloudflare.dns.size).toBe(1);
 });
 
@@ -352,12 +362,13 @@ test("a machine that hasn't enrolled is still reached over VPC", async () => {
   Object.assign(env, {
     NODE_NAMES: ["desktop"],
     NODE_desktop: {
-      fetch: async (url: string) => {
-        seen.push(url);
+      fetch: async (url: URL) => {
+        seen.push(url.href);
         return new Response("{}");
       },
     },
   });
+  router = makeRouter(env);
   await send("/health");
   await enrollNode("desktop");
   await send("/health");
@@ -383,7 +394,7 @@ test("file links tell strangers nothing and never fall through", async () => {
     ["/ul", "GET"],
     ["/ul/desktop/token", "GET"],
   ] as const) {
-    expect((await send(path, { method })).status).toBe(405);
+    expect((await send(path, { method })).status).toBe(404);
   }
   expect(cloudflare.nodeRequests).toHaveLength(0);
   await send("/dl/desktop/token");

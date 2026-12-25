@@ -1,120 +1,139 @@
-import type { Env } from "./env.ts";
+import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
+import * as Dns from "@distilled.cloud/cloudflare/dns";
+import * as ZeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { RouterConfig } from "./config.ts";
 
 const DAEMON_SERVICE = "http://127.0.0.1:4891";
 
-interface Envelope<A> {
-  readonly success: boolean;
-  readonly errors: ReadonlyArray<{ readonly code: number; readonly message: string }>;
-  readonly result: A;
-}
-
-class CloudflareError extends Error {
-  override readonly name = "CloudflareError";
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
+export class CloudflareError extends Schema.TaggedError<CloudflareError, { readonly brand: unique symbol }>()(
+  "CloudflareError",
+  { action: Schema.String, cause: Schema.Defect() },
+) {
+  override get message() {
+    const { cause } = this;
+    return `Cloudflare could not ${this.action}: ${cause instanceof Error ? cause.message : String(cause)}`;
   }
 }
 
-async function call<A>(
-  env: Env,
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<A> {
-  const response = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}`,
-      "content-type": "application/json",
-    },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
-  const envelope = await response.json<Envelope<A>>();
-  if (!envelope.success) {
-    const reasons = envelope.errors.map((e) => `${e.message} (${e.code})`);
-    throw new CloudflareError(
-      response.status,
-      `Cloudflare ${method} ${path}: ${reasons.join(", ")}`,
-    );
-  }
-  return envelope.result;
-}
+const failedTo = (action: string) =>
+  Effect.mapError((cause: unknown) => new CloudflareError({ action, cause }));
 
-const tunnelsPath = (env: Env) => `/accounts/${env.ACCOUNT_ID}/cfd_tunnel`;
-const recordsPath = (env: Env) => `/zones/${env.ZONE_ID}/dns_records`;
+/** The tunnels and DNS records behind the machines' hostnames. */
+export class Cloudflare extends Context.Service<Cloudflare>()(
+  "@remotebox/router/Cloudflare",
+  {
+    make: Effect.gen(function* () {
+      const { accountId, zoneId, tunnelPrefix, nodeHost } = yield* RouterConfig;
+      const random = yield* SecureRandom.SecureRandom;
+      const postTunnel = yield* ZeroTrust.createTunnelCloudflared;
+      const configureTunnel = yield* ZeroTrust.putTunnelCloudflaredConfiguration;
+      const getToken = yield* ZeroTrust.getTunnelCloudflaredToken;
+      const removeTunnel = yield* ZeroTrust.deleteTunnelCloudflared;
+      const listRecords = yield* Dns.listRecords;
+      const createRecord = yield* Dns.createRecord;
+      const patchRecord = yield* Dns.patchRecord;
+      const deleteRecord = yield* Dns.deleteRecord;
 
-export async function createTunnel(
-  env: Env,
-  node: string,
-  host: string,
-): Promise<string> {
-  // Tunnel names are unique, and a replaced node briefly has two.
-  const { id } = await call<{ readonly id: string }>(env, "POST", tunnelsPath(env), {
-    name: `${env.TUNNEL_PREFIX}-${node}-${crypto.randomUUID().slice(0, 8)}`,
-    config_src: "cloudflare",
-  });
-  try {
-    await call(env, "PUT", `${tunnelsPath(env)}/${id}/configurations`, {
-      config: {
-        ingress: [
-          { hostname: host, service: DAEMON_SERVICE },
-          { service: "http_status:404" },
-        ],
-      },
-    });
-  } catch (error) {
-    await deleteTunnel(env, id);
-    throw error;
-  }
-  return id;
-}
+      /** Also disconnects a machine that is still using it. A tunnel already gone is fine. */
+      const deleteTunnel = Effect.fn("Cloudflare.deleteTunnel")(
+        function* (tunnelId: string) {
+          yield* removeTunnel({ accountId, tunnelId });
+        },
+        Effect.catchTag("NotFound", () => Effect.void),
+        failedTo("delete the tunnel"),
+      );
 
-export const getTunnelToken = (env: Env, tunnelId: string): Promise<string> =>
-  call<string>(env, "GET", `${tunnelsPath(env)}/${tunnelId}/token`);
+      const createTunnel = Effect.fn("Cloudflare.createTunnel")(function* (
+        node: string,
+      ) {
+        // Tunnel names are unique, and a replaced node briefly has two.
+        const suffix = (yield* random.uuidV4()).slice(0, 8);
+        const { id } = yield* postTunnel({
+          accountId,
+          name: `${tunnelPrefix}-${node}-${suffix}`,
+          configSrc: "cloudflare",
+        });
+        const tunnelId = yield* Effect.fromNullishOr(id);
+        yield* configureTunnel({
+          accountId,
+          tunnelId,
+          config: {
+            ingress: [
+              { hostname: nodeHost(node), service: DAEMON_SERVICE },
+              { service: "http_status:404" },
+            ],
+          },
+        }).pipe(Effect.onError(() => Effect.ignore(deleteTunnel(tunnelId))));
+        return tunnelId;
+      }, failedTo("create a tunnel"));
 
-/** Also disconnects a machine that is still using it. A tunnel already gone is fine. */
-export async function deleteTunnel(env: Env, tunnelId: string): Promise<void> {
-  try {
-    await call(env, "DELETE", `${tunnelsPath(env)}/${tunnelId}?cascade=true`);
-  } catch (error) {
-    if (!(error instanceof CloudflareError && error.status === 404)) throw error;
-  }
-}
+      const getTunnelToken = Effect.fn("Cloudflare.getTunnelToken")(
+        function* (tunnelId: string) {
+          return yield* getToken({ accountId, tunnelId });
+        },
+        failedTo("read the tunnel's token"),
+      );
 
-async function findDnsRecord(env: Env, host: string): Promise<string | undefined> {
-  const records = await call<ReadonlyArray<{ readonly id: string }>>(
-    env,
-    "GET",
-    `${recordsPath(env)}?type=CNAME&name=${encodeURIComponent(host)}`,
+      const findRecord = Effect.fn("Cloudflare.findRecord")(function* (
+        node: string,
+      ) {
+        const { result } = yield* listRecords({
+          zoneId,
+          type: "CNAME",
+          name: { exact: nodeHost(node) },
+        });
+        return result[0]?.id;
+      });
+
+      const pointDnsAtTunnel = Effect.fn("Cloudflare.pointDnsAtTunnel")(
+        function* (node: string, tunnelId: string) {
+          const record = {
+            zoneId,
+            type: "CNAME",
+            name: nodeHost(node),
+            content: `${tunnelId}.cfargotunnel.com`,
+            proxied: true,
+            ttl: 1,
+          };
+          const dnsRecordId = yield* findRecord(node);
+          yield* dnsRecordId === undefined
+            ? createRecord(record)
+            : patchRecord({ ...record, dnsRecordId });
+        },
+        failedTo("set the DNS record"),
+      );
+
+      const deleteDns = Effect.fn("Cloudflare.deleteDns")(function* (
+        node: string,
+      ) {
+        const dnsRecordId = yield* findRecord(node);
+        if (dnsRecordId !== undefined) {
+          yield* deleteRecord({ zoneId, dnsRecordId });
+        }
+      }, failedTo("delete the DNS record"));
+
+      return {
+        createTunnel,
+        getTunnelToken,
+        deleteTunnel,
+        pointDnsAtTunnel,
+        deleteDns,
+      };
+    }),
+  },
+) {
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(
+      Layer.unwrap(
+        RouterConfig.useSync(({ cloudflareApiToken }) =>
+          Credentials.fromApiToken({ apiToken: cloudflareApiToken }),
+        ),
+      ),
+    ),
   );
-  return records[0]?.id;
-}
-
-export async function pointDnsAtTunnel(
-  env: Env,
-  host: string,
-  tunnelId: string,
-): Promise<void> {
-  const record = {
-    type: "CNAME",
-    name: host,
-    content: `${tunnelId}.cfargotunnel.com`,
-    proxied: true,
-  };
-  const existing = await findDnsRecord(env, host);
-  if (existing === undefined) {
-    await call(env, "POST", recordsPath(env), record);
-  } else {
-    await call(env, "PATCH", `${recordsPath(env)}/${existing}`, record);
-  }
-}
-
-export async function deleteDnsRecord(env: Env, host: string): Promise<void> {
-  const existing = await findDnsRecord(env, host);
-  if (existing !== undefined) {
-    await call(env, "DELETE", `${recordsPath(env)}/${existing}`);
-  }
 }

@@ -55,7 +55,7 @@
         },
         "overrides": [
           {
-            "include": ["packages/executor/**/*.ts", "packages/router/**/*.ts"],
+            "include": ["packages/executor/**/*.ts"],
             "options": {
               "diagnosticSeverity": {
                 "globalDate": "off",

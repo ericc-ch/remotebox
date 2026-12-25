@@ -1,7 +1,5 @@
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
-import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,10 +7,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import { NodeConfig } from "./node-config.ts";
 
 const VERSION = "2026.12.2";
@@ -31,9 +31,10 @@ const METRICS_ADDRESS = "127.0.0.1:4892";
 const FIRST_RESTART = Duration.seconds(1);
 const SLOWEST_RESTART = Duration.seconds(30);
 
-export class CloudflaredUnavailable extends Data.TaggedError(
+export class CloudflaredUnavailable extends Schema.TaggedError<CloudflaredUnavailable, { readonly brand: unique symbol }>()(
   "CloudflaredUnavailable",
-)<{ readonly message: string }> {}
+  { message: Schema.String },
+) {}
 
 /** The installed cloudflared, or else a pinned release kept in the data folder. */
 const findCloudflared = Effect.fn("findCloudflared")(function* () {
@@ -42,14 +43,11 @@ const findCloudflared = Effect.fn("findCloudflared")(function* () {
 
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dataHome = yield* Config.String("XDG_DATA_HOME").pipe(
-    Config.orElse(() =>
-      Config.String("HOME").pipe(
-        Config.map((home) => path.join(home, ".local", "share")),
-      ),
-    ),
+  const directories = yield* UserDirectories.UserDirectories;
+  const file = path.join(
+    yield* directories.data("remotebox"),
+    `cloudflared-${VERSION}`,
   );
-  const file = path.join(dataHome, "remotebox", `cloudflared-${VERSION}`);
   if (yield* fs.exists(file)) return file;
 
   const release = SHA256[process.arch];

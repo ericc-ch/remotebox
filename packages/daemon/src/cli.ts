@@ -15,6 +15,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Schema from "effect/Schema";
 import { socketPathConfig } from "./config.ts";
 import { DaemonLive } from "./daemon.ts";
@@ -482,6 +483,10 @@ const remotebox = Command.make("remotebox", enrollFlags, run).pipe(
 );
 
 Command.run(remotebox, { version: "0.1.0" }).pipe(
-  Effect.provide(Layer.merge(BunServices.layer, FetchHttpClient.layer)),
+  Effect.provide([
+    BunServices.layer,
+    FetchHttpClient.layer,
+    UserDirectories.layer,
+  ]),
   BunRuntime.runMain,
 );

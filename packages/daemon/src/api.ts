@@ -1,3 +1,4 @@
+import { HealthResponse } from "@remotebox/protocol/health";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
@@ -8,7 +9,6 @@ import { JobManager } from "./jobs.ts";
 import {
   ExecRequest,
   ExecutionFailed,
-  HealthResponse,
   InvalidRequest,
   JobSnapshot,
 } from "./schema.ts";

@@ -20,6 +20,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@effect/platform-bun": "^4.2.1",
+        "@remotebox/protocol": "workspace:*",
         "effect": "^4.2.1",
       },
     },
@@ -30,9 +31,22 @@
         "apps": "0.0.1-beta.155",
       },
     },
+    "packages/protocol": {
+      "name": "@remotebox/protocol",
+      "version": "0.1.0",
+      "dependencies": {
+        "effect": "^4.2.1",
+      },
+    },
     "packages/router": {
       "name": "@remotebox/router",
       "version": "0.1.0",
+      "dependencies": {
+        "@distilled.cloud/cloudflare": "1.0.0-rc.23",
+        "@effect/sql-d1": "^4.2.1",
+        "@remotebox/protocol": "workspace:*",
+        "effect": "^4.2.1",
+      },
       "devDependencies": {
         "@cloudflare/workers-types": "latest",
       },
@@ -178,6 +192,8 @@
     "@redis/time-series": ["@redis/time-series@6.4.0", "", { "peerDependencies": { "@redis/client": "^6.4.0" } }, "sha512-5QpeIlX/r0h0//JfJ8h4/Il9i0SGHhnOkdcocOhFDp0pb8VgVCEkxeCkUx8IR3g3rlq+uiPIf4NCueveHS9Vbw=="],
 
     "@remotebox/daemon": ["@remotebox/daemon@workspace:packages/daemon"],
+
+    "@remotebox/protocol": ["@remotebox/protocol@workspace:packages/protocol"],
 
     "@remotebox/router": ["@remotebox/router@workspace:packages/router"],
 

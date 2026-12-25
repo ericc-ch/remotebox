@@ -1,4 +1,5 @@
 {
+  "extends": "../../tsconfig.effect.json",
   "compilerOptions": {
     "target": "ES2023",
     "module": "ESNext",
@@ -13,10 +14,11 @@
     "noImplicitReturns": true,
     "useUnknownInCatchVariables": true,
     "verbatimModuleSyntax": true,
-    "allowImportingTsExtensions": true,
     "isolatedModules": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules"]
 }

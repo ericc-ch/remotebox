@@ -1,4 +1,5 @@
-import type { NodeRow } from "./nodes.ts";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import type { Node } from "./registry.ts";
 
 const STYLE = `
 :root{color-scheme:light dark}
@@ -18,20 +19,19 @@ function page(
   body: string,
   status = 200,
   headers: Record<string, string> = {},
-): Response {
+) {
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><style>${STYLE}</style><h1>${escapeHtml(title)}</h1>${body}</html>`;
-  return new Response(html, {
-    status,
-    headers: {
-      "content-type": "text/html; charset=utf-8",
+  return HttpServerResponse.html(html).pipe(
+    HttpServerResponse.setStatus(status),
+    HttpServerResponse.setHeaders({
       "cache-control": "no-store",
       "content-security-policy":
         "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       // no-referrer would also blank the Origin header the forms are checked by.
       "referrer-policy": "same-origin",
       ...headers,
-    },
-  });
+    }),
+  );
 }
 
 const button = (action: string, field: string, value: string, label: string) =>
@@ -71,7 +71,7 @@ export const removePage = (node: string) =>
     `<p>It disconnects at once. To add it back, you need to run remotebox login on it.</p>${button("remove", "node", node, "Remove")} <a href="/enroll">Cancel</a>`,
   );
 
-export const managePage = (nodes: ReadonlyArray<NodeRow>) =>
+export const managePage = (nodes: ReadonlyArray<Node>) =>
   page(
     "Remotebox machines",
     `${

@@ -1,23 +1,11 @@
-import * as Config from "effect/Config";
+import { NodeConfigFields } from "@remotebox/protocol/enroll";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Schema from "effect/Schema";
-
-/** What enrolling gives this machine. The router's `/enroll/device/poll` sends it. */
-export const NodeConfigFields = Schema.Struct({
-  node: Schema.NonEmptyString,
-  publicUrl: Schema.String,
-  tunnelToken: Schema.NonEmptyString,
-  access: Schema.Struct({
-    issuer: Schema.NonEmptyString,
-    audience: Schema.NonEmptyString,
-    email: Schema.NonEmptyString,
-  }),
-});
-export type NodeConfigFields = typeof NodeConfigFields.Type;
 
 export class NodeConfig extends Context.Service<NodeConfig, NodeConfigFields>()(
   "@remotebox/daemon/NodeConfig",
@@ -27,14 +15,8 @@ const NodeConfigJson = Schema.fromJsonString(NodeConfigFields);
 
 export const nodeConfigPath = Effect.gen(function* () {
   const path = yield* Path.Path;
-  const configHome = yield* Config.String("XDG_CONFIG_HOME").pipe(
-    Config.orElse(() =>
-      Config.String("HOME").pipe(
-        Config.map((home) => path.join(home, ".config")),
-      ),
-    ),
-  );
-  return path.join(configHome, "remotebox", "node.json");
+  const directories = yield* UserDirectories.UserDirectories;
+  return path.join(yield* directories.config("remotebox"), "node.json");
 });
 
 export const loadNodeConfig = Effect.fn("loadNodeConfig")(function* () {

@@ -1,6 +1,5 @@
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
-import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,7 +26,10 @@ import {
   UploadCompletedResponse,
 } from "./schema.ts";
 
-class UploadTooLarge extends Data.TaggedError("UploadTooLarge") {}
+class UploadTooLarge extends Schema.TaggedError<UploadTooLarge, { readonly brand: unique symbol }>()(
+  "UploadTooLarge",
+  {},
+) {}
 
 interface Upload {
   readonly path: string;

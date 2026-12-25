@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 
 /** Path of the user-only socket between the daemon and the `remotebox` CLI. */
 export const socketPathConfig = Config.String("REMOTEBOX_SOCKET").pipe(
@@ -17,8 +17,6 @@ export const socketPathConfig = Config.String("REMOTEBOX_SOCKET").pipe(
 
 const rawConfig = Config.all({
   socketPath: socketPathConfig,
-  homeDir: Config.String("HOME").pipe(Config.withDefault(process.cwd())),
-  xdgStateHome: Config.option(Config.String("XDG_STATE_HOME")),
   logDir: Config.option(Config.String("REMOTEBOX_LOG_DIR")),
   defaultWaitMs: Config.Int("REMOTEBOX_DEFAULT_WAIT_MS").pipe(
     Config.withDefault(15_000),
@@ -57,17 +55,14 @@ export class DaemonConfig extends Context.Service<DaemonConfig>()(
   "@remotebox/daemon/DaemonConfig",
   {
     make: Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const { homeDir, logDir, xdgStateHome, ...config } = yield* rawConfig;
-      const stateHome = Option.getOrElse(xdgStateHome, () =>
-        path.join(homeDir, ".local", "state"),
-      );
+      const directories = yield* UserDirectories.UserDirectories;
+      const { logDir, ...config } = yield* rawConfig;
       return {
         ...config,
-        defaultCwd: homeDir,
-        logDir: Option.getOrElse(logDir, () =>
-          path.join(stateHome, "remotebox"),
-        ),
+        defaultCwd: yield* directories.home,
+        logDir: Option.isSome(logDir)
+          ? logDir.value
+          : yield* directories.state("remotebox"),
       };
     }),
   },
