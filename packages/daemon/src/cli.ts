@@ -1,76 +1,57 @@
+import * as BunHttpClient from "@effect/platform-bun/BunHttpClient";
 import * as BunRuntime from "@effect/platform-bun/BunRuntime";
 import * as BunServices from "@effect/platform-bun/BunServices";
+import * as ByteSize from "effect/ByteSize";
 import * as Argument from "effect/cli/Argument";
 import * as CliError from "effect/cli/CliError";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
-import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { socketPathConfig } from "./config.ts";
 import { LocalApi } from "./local-api.ts";
 import {
-  type FileTooLarge,
-  type InvalidRequest,
   type JobActionRequest,
   JobId,
-  type JobNotFound,
   type JobSummary,
+  TtlSeconds,
 } from "./schema.ts";
 
-const fail = (userMessage: string, cause: unknown = userMessage) =>
-  new CliError.UserError({ cause, userMessage });
-
 type LocalClient = HttpApiClient.ForApi<typeof LocalApi>["local"];
-type DaemonError =
-  | InvalidRequest
-  | JobNotFound
-  | FileTooLarge
-  | { readonly _tag: string; readonly message: string };
-
-function describeError(error: DaemonError, socketPath: string): string {
-  if (error._tag === "JobNotFound" && "jobId" in error) {
-    return `No job ${error.jobId}. List jobs with: remotebox jobs`;
-  }
-  if (error._tag === "FileTooLarge" && "maxBytes" in error) {
-    return `${error.path} is ${error.bytes} bytes, over the ${error.maxBytes} byte limit`;
-  }
-  if (error._tag === "HttpClientError") {
-    return `Cannot reach the Remotebox daemon at ${socketPath}: ${error.message}`;
-  }
-  return error.message;
-}
 
 const callDaemon = Effect.fn("callDaemon")(function* <A>(
-  call: (client: LocalClient) => Effect.Effect<A, DaemonError>,
+  call: (
+    client: LocalClient,
+  ) => Effect.Effect<A, { readonly _tag: string; readonly message: string }>,
 ) {
   const socketPath = yield* socketPathConfig;
-  const init: BunFetchRequestInit = { unix: socketPath };
   const { local } = yield* HttpApiClient.make(LocalApi, {
     baseUrl: "http://localhost",
-  }).pipe(Effect.provide(FetchHttpClient.layer));
+  }).pipe(Effect.provide(BunHttpClient.layerOptions({ unix: socketPath })));
 
   return yield* call(local).pipe(
-    Effect.provideService(FetchHttpClient.RequestInit, init),
-    Effect.mapError((error) => fail(describeError(error, socketPath), error)),
+    Effect.mapError((cause) =>
+      cause._tag === "HttpClientError"
+        ? new CliError.UserError({
+            cause,
+            userMessage: `Cannot reach the Remotebox daemon at ${socketPath}: ${cause.message}`,
+          })
+        : new CliError.UserError({ cause }),
+    ),
   );
 });
-
-const secondsLeft = (expiresAt: number) =>
-  Effect.map(Clock.currentTimeMillis, (now) =>
-    Math.max(0, Math.round((expiresAt - now) / 1000)),
-  );
 
 function summaryLine(job: JobSummary): string {
   const outcome =
     job.status === "running"
       ? "running"
       : `exited ${job.signal ?? job.exitCode ?? "unknown"}`;
-  return `${job.jobId}  ${outcome}  ${(job.durationMs / 1000).toFixed(1)}s`;
+  return `${job.jobId}  ${outcome}  ${Duration.format(Duration.millis(job.durationMs))}`;
 }
 
 function firstLine(command: string): string {
@@ -79,19 +60,22 @@ function firstLine(command: string): string {
 }
 
 const ttl = Flag.Int("ttl").pipe(
-  Flag.withDescription("Seconds until the link expires, 5 to 300 (default 60)"),
+  Flag.withSchema(TtlSeconds),
+  Flag.withMetavar("seconds"),
+  Flag.withDescription(
+    "Seconds until the link expires, 5 to 300 (default 60)",
+  ),
   Flag.optional,
 );
 
 const ttlSeconds = (value: Option.Option<number>) =>
   Option.isSome(value) ? { ttlSeconds: value.value } : {};
 
-// The URL goes to stdout alone, so url=$(remotebox share file) works.
 const share = Command.make(
   "share",
   {
     file: Argument.String("file").pipe(
-      Argument.withDescription("File to share"),
+      Argument.withDescription("File to share, up to 100 MB"),
     ),
     ttl,
   },
@@ -104,16 +88,34 @@ const share = Command.make(
     );
     yield* Console.log(link.url);
     yield* Console.error(
-      `${link.path} (${link.mimeType}, ${link.bytes} bytes). Works once, expires in ${yield* secondsLeft(link.expiresAt)}s.`,
+      `${link.path} (${link.mimeType}, ${ByteSize.format(ByteSize.bytes(link.bytes))}). Works once, expires in ${link.ttlSeconds}s.`,
     );
   }),
-).pipe(Command.withDescription("Print a one-time download link for a file"));
+).pipe(
+  Command.withShortDescription("Print a one-time download link for a file"),
+  Command.withDescription(
+    "Print a one-time download link for a file. The link goes to stdout and the details to stderr. It stops working after the first download or when it expires. Hidden files and system folders are refused, so copy such a file somewhere visible first.",
+  ),
+  Command.withExamples([
+    { command: "remotebox share shot.png", description: "Share an image" },
+    {
+      command: "remotebox share build.zip --ttl 300",
+      description: "Give a slow download more time to start",
+    },
+    {
+      command: "curl -o shot.png <url>",
+      description: "Fetch it, from the other machine",
+    },
+  ]),
+);
 
 const receive = Command.make(
   "receive",
   {
     file: Argument.String("path").pipe(
-      Argument.withDescription("Where to save the upload"),
+      Argument.withDescription(
+        "File name to save as. Its folder must exist",
+      ),
     ),
     overwrite: Flag.Boolean("overwrite").pipe(
       Flag.withDescription("Replace the file if it exists"),
@@ -130,10 +132,29 @@ const receive = Command.make(
     );
     yield* Console.log(link.url);
     yield* Console.error(
-      `Saves to ${link.path} (max ${link.maxBytes} bytes). Works once, expires in ${yield* secondsLeft(link.expiresAt)}s. Upload with: curl -T <file> <url>`,
+      `Saves to ${link.path} (max ${ByteSize.format(ByteSize.bytes(link.maxBytes))}). Works once, expires in ${link.ttlSeconds}s. Upload with: curl -T <file> <url>`,
     );
   }),
-).pipe(Command.withDescription("Print a one-time upload link for a path"));
+).pipe(
+  Command.withShortDescription("Print a one-time upload link for a path"),
+  Command.withDescription(
+    "Print a one-time upload link that saves to a path on this machine. The link goes to stdout and the details to stderr. An existing file is kept unless you pass --overwrite. Hidden files and system folders are refused.",
+  ),
+  Command.withExamples([
+    {
+      command: "remotebox receive ~/Downloads/data.csv",
+      description: "Accept a new file",
+    },
+    {
+      command: "remotebox receive notes.md --overwrite",
+      description: "Replace a file",
+    },
+    {
+      command: "curl -T data.csv <url>",
+      description: "Send it, from the other machine",
+    },
+  ]),
+);
 
 const jobs = Command.make(
   "jobs",
@@ -157,89 +178,173 @@ const jobs = Command.make(
         .join("\n"),
     );
   }),
-).pipe(Command.withDescription("List running jobs"));
+).pipe(
+  Command.withShortDescription("List running jobs"),
+  Command.withDescription(
+    "List running jobs, newest first: id, state, run time and command. The daemon remembers the last 100 jobs and forgets them when it restarts.",
+  ),
+  Command.withExamples([
+    { command: "remotebox jobs", description: "What is running now" },
+    { command: "remotebox jobs --all", description: "Finished jobs too" },
+  ]),
+);
 
-const job = Command.make(
-  "job",
+const jobId = Argument.String("id").pipe(
+  Argument.withDescription("The jobId from exec, or an id from remotebox jobs"),
+  Argument.withSchema(JobId),
+);
+
+const actOnJob = Effect.fn("actOnJob")(function* (
+  id: JobId,
+  payload: JobActionRequest,
+) {
+  const snapshot = yield* callDaemon((client) =>
+    client.job({ params: { jobId: id }, payload }),
+  );
+  yield* Console.error(`${summaryLine(snapshot)}  ${snapshot.logPath}`);
+  return snapshot;
+});
+
+const jobTail = Command.make(
+  "tail",
   {
-    jobId: Argument.String("id").pipe(
-      Argument.withDescription("Job id from exec or remotebox jobs"),
-      Argument.withSchema(JobId),
-    ),
-    action: Argument.Literals("action", [
-      "status",
-      "tail",
-      "input",
-      "eof",
-      "kill",
-    ]).pipe(
-      Argument.withDescription("What to do (default status)"),
-      Argument.withDefault("status"),
-    ),
-    text: Argument.String("text").pipe(
-      Argument.withDescription("Line to send, for input"),
-      Argument.optional,
-    ),
+    id: jobId,
     bytes: Flag.Int("bytes").pipe(
-      Flag.withDescription("How much output to print, for tail"),
+      Flag.withSchema(Schema.Int.check(Schema.isGreaterThan(0))),
+      Flag.withMetavar("count"),
+      Flag.withDescription(
+        "Print only the last this many bytes (default: all that is kept, 32 KB)",
+      ),
       Flag.optional,
     ),
-    signal: Flag.Literals("signal", ["SIGTERM", "SIGINT", "SIGKILL"]).pipe(
-      Flag.withDescription("Signal to send, for kill"),
-      Flag.withDefault("SIGTERM"),
-    ),
-    noNewline: Flag.Boolean("no-newline").pipe(
-      Flag.withAlias("n"),
-      Flag.withDescription("Send the text without a newline, for input"),
-      Flag.withDefault(false),
-    ),
   },
-  Effect.fn(function* ({ jobId, action, text, bytes, signal, noNewline }) {
-    if (Option.isSome(text) && action !== "input") {
-      return yield* fail(`Unexpected text after ${action}`);
-    }
-
-    let payload: JobActionRequest;
-    switch (action) {
-      case "status":
-      case "eof":
-        payload = { action };
-        break;
-      case "tail":
-        payload = Option.isSome(bytes)
-          ? { action, maxBytes: bytes.value }
-          : { action };
-        break;
-      case "input":
-        if (Option.isNone(text)) {
-          return yield* fail("Pass the text to send: remotebox job <id> input <text>");
-        }
-        payload = {
-          action: "stdin",
-          input: noNewline ? text.value : `${text.value}\n`,
-        };
-        break;
-      case "kill":
-        payload = { action, signal };
-        break;
-    }
-
-    const snapshot = yield* callDaemon((client) =>
-      client.job({ params: { jobId }, payload }),
-    );
-    yield* Console.error(`${summaryLine(snapshot)}  ${snapshot.logPath}`);
-    if (action !== "tail") return;
+  Effect.fn(function* ({ id, bytes }) {
+    const snapshot = yield* actOnJob(id, {
+      action: "tail",
+      ...(Option.isSome(bytes) ? { maxBytes: bytes.value } : {}),
+    });
     if (snapshot.truncated) {
       yield* Console.error("Earlier output is in the log file.");
     }
     yield* Console.log(snapshot.output);
   }),
 ).pipe(
-  Command.withDescription("Check, read, write to or stop a job started by exec"),
+  Command.withShortDescription("Print a job's latest output"),
+  Command.withDescription(
+    "Print a job's latest output, stdout and stderr together. It returns at once and doesn't follow. The log file, whose path goes to stderr, holds the first 5 MB.",
+  ),
+  Command.withExamples([
+    { command: "remotebox job tail <id>", description: "Output so far" },
+    {
+      command: "remotebox job tail <id> --bytes 2000",
+      description: "Just the end",
+    },
+  ]),
+);
+
+const jobInput = Command.make(
+  "input",
+  {
+    id: jobId,
+    text: Argument.String("text").pipe(
+      Argument.withDescription("Text to send, quoted if it has spaces"),
+    ),
+    newline: Flag.Boolean("newline").pipe(
+      Flag.withDescription(
+        "End the text with a newline (default). --no-newline leaves it out",
+      ),
+      Flag.withDefault(true),
+    ),
+  },
+  Effect.fn(function* ({ id, text, newline }) {
+    yield* actOnJob(id, {
+      action: "stdin",
+      input: newline ? `${text}\n` : text,
+    });
+  }),
+).pipe(
+  Command.withShortDescription("Send a line to a job's stdin"),
+  Command.withDescription(
+    "Send a line to a job's stdin. The job must have been started with interactive: true.",
+  ),
+  Command.withExamples([
+    { command: "remotebox job input <id> yes", description: "Answer a prompt" },
+    {
+      command: "remotebox job input <id> q --no-newline",
+      description: "Send one key",
+    },
+  ]),
+);
+
+const jobEof = Command.make("eof", { id: jobId }, ({ id }) =>
+  Effect.asVoid(actOnJob(id, { action: "eof" })),
+).pipe(
+  Command.withShortDescription("Close a job's stdin"),
+  Command.withDescription(
+    "Close a job's stdin, like Ctrl+D. Programs that read until the end of input finish after this.",
+  ),
+  Command.withExamples([
+    { command: "remotebox job eof <id>", description: "No more input" },
+  ]),
+);
+
+const jobKill = Command.make(
+  "kill",
+  {
+    id: jobId,
+    signal: Flag.Literals("signal", ["SIGTERM", "SIGINT", "SIGKILL"]).pipe(
+      Flag.withDescription("Signal to send first (default SIGTERM)"),
+      Flag.withDefault("SIGTERM"),
+    ),
+  },
+  ({ id, signal }) => Effect.asVoid(actOnJob(id, { action: "kill", signal })),
+).pipe(
+  Command.withShortDescription("Stop a job"),
+  Command.withDescription(
+    "Stop a job and the processes it started, and wait until it ends. A job still running after 5 seconds gets SIGKILL.",
+  ),
+  Command.withExamples([
+    { command: "remotebox job kill <id>", description: "Stop a server" },
+    {
+      command: "remotebox job kill <id> --signal SIGINT",
+      description: "Stop it like Ctrl+C",
+    },
+  ]),
+);
+
+const job = Command.make("job", { id: jobId }, ({ id }) =>
+  Effect.asVoid(actOnJob(id, { action: "status" })),
+).pipe(
+  Command.withShortDescription("Check, read, write to or stop a job"),
+  Command.withDescription(
+    "Show a job's state, or act on it with a subcommand. Every exec command is a job, and one that outlives exec's waitMs keeps running in the background.",
+  ),
+  Command.withExamples([
+    { command: "remotebox job <id>", description: "Is it still running?" },
+    { command: "remotebox job tail <id>", description: "Output so far" },
+    { command: "remotebox job kill <id>", description: "Stop it" },
+  ]),
+  Command.withSubcommands([jobTail, jobInput, jobEof, jobKill]),
 );
 
 const remotebox = Command.make("remotebox").pipe(
-  Command.withDescription("Files and background jobs on this machine"),
+  Command.withDescription(
+    "One-time file links and background jobs on this machine. Every command has its own --help with examples.",
+  ),
+  Command.withExamples([
+    {
+      command: "remotebox share shot.png",
+      description: "Get a file off this machine",
+    },
+    {
+      command: "remotebox receive data.csv",
+      description: "Put a file on this machine",
+    },
+    {
+      command: "remotebox job tail <id>",
+      description: "Read a background job's output",
+    },
+  ]),
   Command.withSubcommands([share, receive, jobs, job]),
 );
 

@@ -10,8 +10,8 @@ import {
   JobListResponse,
   JobNotFound,
   JobSnapshot,
-  MintDownloadRequest,
-  MintUploadRequest,
+  ShareRequest,
+  ReceiveRequest,
   ReceiveResponse,
   ShareResponse,
 } from "./schema.ts";
@@ -31,12 +31,12 @@ const LocalGroup = HttpApiGroup.make("local").add(
     error: [JobNotFound, InvalidRequest, ExecutionFailed],
   }),
   HttpApiEndpoint.post("share", "/share", {
-    payload: MintDownloadRequest,
+    payload: ShareRequest,
     success: ShareResponse,
     error: [InvalidRequest, FileTooLarge, ExecutionFailed],
   }),
   HttpApiEndpoint.post("receive", "/receive", {
-    payload: MintUploadRequest,
+    payload: ReceiveRequest,
     success: ReceiveResponse,
     error: [InvalidRequest, ExecutionFailed],
   }),

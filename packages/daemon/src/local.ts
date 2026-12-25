@@ -13,7 +13,10 @@ import { LocalApi } from "./local-api.ts";
 import { InvalidRequest } from "./schema.ts";
 import { UploadStore } from "./uploads.ts";
 
-const publicBase = Effect.fn("publicBase")(function* (route: "dl" | "ul") {
+const publicLink = Effect.fn("publicLink")(function* (
+  route: "dl" | "ul",
+  token: string,
+) {
   const { publicUrl, nodeName } = yield* DaemonConfig;
   if (Option.isNone(publicUrl) || Option.isNone(nodeName)) {
     return yield* new InvalidRequest({
@@ -21,39 +24,34 @@ const publicBase = Effect.fn("publicBase")(function* (route: "dl" | "ul") {
         "Set REMOTEBOX_PUBLIC_URL and REMOTEBOX_NODE in daemon.env to create links",
     });
   }
-  return `${publicUrl.value}/${route}/${encodeURIComponent(nodeName.value)}`;
+  const node = encodeURIComponent(nodeName.value);
+  return new URL(`/${route}/${node}/${token}`, publicUrl.value).href;
 });
 
 const LocalGroupLive = HttpApiBuilder.group(LocalApi, "local", (handlers) =>
   handlers
     .handle("jobs", () =>
-      Effect.gen(function* () {
-        const jobs = yield* JobManager;
-        return { jobs: yield* jobs.list() };
-      }),
+      JobManager.use((manager) =>
+        Effect.map(manager.list(), (jobs) => ({ jobs })),
+      ),
     )
     .handle("job", ({ params, payload }) =>
-      Effect.gen(function* () {
-        const jobs = yield* JobManager;
-        return yield* jobs.act(params.jobId, payload);
-      }),
+      JobManager.use((manager) => manager.act(params.jobId, payload)),
     )
-    .handle("share", ({ payload }) =>
-      Effect.gen(function* () {
+    .handle(
+      "share",
+      Effect.fnUntraced(function* ({ payload }) {
         const downloads = yield* DownloadStore;
-        const base = yield* publicBase("dl");
-        const { token, path, mimeType, bytes, expiresAt } =
-          yield* downloads.mint(payload);
-        return { url: `${base}/${token}`, path, mimeType, bytes, expiresAt };
+        const { token, ...file } = yield* downloads.mint(payload);
+        return { ...file, url: yield* publicLink("dl", token) };
       }),
     )
-    .handle("receive", ({ payload }) =>
-      Effect.gen(function* () {
+    .handle(
+      "receive",
+      Effect.fnUntraced(function* ({ payload }) {
         const uploads = yield* UploadStore;
-        const base = yield* publicBase("ul");
-        const { token, path, maxBytes, expiresAt } =
-          yield* uploads.mint(payload);
-        return { url: `${base}/${token}`, path, maxBytes, expiresAt };
+        const { token, ...target } = yield* uploads.mint(payload);
+        return { ...target, url: yield* publicLink("ul", token) };
       }),
     ),
 );

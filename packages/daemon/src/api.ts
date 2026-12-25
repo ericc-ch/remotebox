@@ -1,4 +1,3 @@
-import * as Effect from "effect/Effect";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
@@ -34,17 +33,9 @@ const ShellGroupLive = HttpApiBuilder.group(
   "shell",
   (handlers) =>
     handlers
-      .handle("health", () =>
-        Effect.gen(function* () {
-          const jobs = yield* JobManager;
-          return yield* jobs.health();
-        }),
-      )
+      .handle("health", () => JobManager.use((jobs) => jobs.health()))
       .handle("exec", ({ payload }) =>
-        Effect.gen(function* () {
-          const jobs = yield* JobManager;
-          return yield* jobs.exec(payload);
-        }),
+        JobManager.use((jobs) => jobs.exec(payload)),
       ),
 );
 

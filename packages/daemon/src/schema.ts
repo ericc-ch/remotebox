@@ -1,17 +1,14 @@
 import * as Schema from "effect/Schema";
 
-export const JobId = Schema.String.pipe(
-  Schema.check(Schema.isMinLength(1)),
-  Schema.brand("JobId"),
-);
+export const JobId = Schema.NonEmptyString.pipe(Schema.brand("JobId"));
 export type JobId = typeof JobId.Type;
 
 export const KillSignal = Schema.Literals(["SIGTERM", "SIGKILL", "SIGINT"]);
 export type KillSignal = typeof KillSignal.Type;
 
 export const ExecRequest = Schema.Struct({
-  command: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
-  cwd: Schema.optional(Schema.String.pipe(Schema.check(Schema.isMinLength(1)))),
+  command: Schema.NonEmptyString,
+  cwd: Schema.optional(Schema.NonEmptyString),
   waitMs: Schema.optional(
     Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))),
   ),
@@ -69,29 +66,27 @@ export const JobListResponse = Schema.Struct({
 });
 export type JobListResponse = typeof JobListResponse.Type;
 
-export const MintDownloadRequest = Schema.Struct({
-  path: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
-  ttlSeconds: Schema.optional(
-    Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(5))),
-  ),
-});
-export type MintDownloadRequest = typeof MintDownloadRequest.Type;
+export const TtlSeconds = Schema.Int.check(Schema.isGreaterThanOrEqualTo(5));
 
-export const MintUploadRequest = Schema.Struct({
-  path: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
-  ttlSeconds: Schema.optional(
-    Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(5))),
-  ),
+export const ShareRequest = Schema.Struct({
+  path: Schema.NonEmptyString,
+  ttlSeconds: Schema.optional(TtlSeconds),
+});
+export type ShareRequest = typeof ShareRequest.Type;
+
+export const ReceiveRequest = Schema.Struct({
+  path: Schema.NonEmptyString,
+  ttlSeconds: Schema.optional(TtlSeconds),
   overwrite: Schema.optional(Schema.Boolean),
 });
-export type MintUploadRequest = typeof MintUploadRequest.Type;
+export type ReceiveRequest = typeof ReceiveRequest.Type;
 
 export const ShareResponse = Schema.Struct({
   url: Schema.String,
   path: Schema.String,
   mimeType: Schema.String,
   bytes: Schema.Int,
-  expiresAt: Schema.Int,
+  ttlSeconds: Schema.Int,
 });
 export type ShareResponse = typeof ShareResponse.Type;
 
@@ -99,7 +94,7 @@ export const ReceiveResponse = Schema.Struct({
   url: Schema.String,
   path: Schema.String,
   maxBytes: Schema.Int,
-  expiresAt: Schema.Int,
+  ttlSeconds: Schema.Int,
 });
 export type ReceiveResponse = typeof ReceiveResponse.Type;
 
@@ -124,7 +119,11 @@ export class JobNotFound extends Schema.TaggedError<JobNotFound, { readonly bran
     jobId: Schema.String,
   },
   { httpApiStatus: 404 },
-) {}
+) {
+  override get message() {
+    return `No job ${this.jobId}. List jobs with: remotebox jobs --all`;
+  }
+}
 
 export class InvalidRequest extends Schema.TaggedError<InvalidRequest, { readonly brand: unique symbol }>()(
   "InvalidRequest",
@@ -142,7 +141,11 @@ export class FileTooLarge extends Schema.TaggedError<FileTooLarge, { readonly br
     maxBytes: Schema.Int,
   },
   { httpApiStatus: 413 },
-) {}
+) {
+  override get message() {
+    return `${this.path} is ${this.bytes} bytes, over the ${this.maxBytes} byte limit`;
+  }
+}
 
 export class ExecutionFailed extends Schema.TaggedError<ExecutionFailed, { readonly brand: unique symbol }>()(
   "ExecutionFailed",
