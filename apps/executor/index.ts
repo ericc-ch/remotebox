@@ -81,7 +81,7 @@ function nodeUrl(node: string | undefined, path: string): string {
 const execTool = mutation(
   {
     description:
-      "Run a bash command on one of the user's Linux machines. A command still running after waitMs becomes a background job: follow it with `remotebox job <jobId> tail`. Move files with `remotebox share <file>` and `remotebox receive <path>`.",
+      "Run a bash command on one of the user's Linux machines. A command still running after waitMs becomes a background job: follow it with `remotebox job tail <jobId>`. Move files with `remotebox share <file>` and `remotebox receive <path>`. `remotebox --help` has the rest.",
     input: object({
       node: string({
         minLength: 1,
@@ -101,7 +101,7 @@ const execTool = mutation(
       }).optional(),
       interactive: boolean({
         description:
-          "Keep stdin open for `remotebox job <jobId> input`. Off by default.",
+          "Keep stdin open for `remotebox job input <jobId>`. Off by default.",
       }).optional(),
     }),
     output: jobSnapshotSchema,
