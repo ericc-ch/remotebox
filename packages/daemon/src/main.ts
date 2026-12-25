@@ -21,6 +21,9 @@ const ServerLive = Layer.unwrap(
     return BunHttpServer.layer({
       hostname: config.host,
       port: config.port,
+      // Stopping the daemon stops its jobs too, so there is little to wait for
+      // in an exec call that is still waiting on one.
+      gracefulShutdownTimeout: "2 seconds",
     });
   }),
 );
