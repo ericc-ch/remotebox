@@ -7,10 +7,11 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "bun run --cwd packages/daemon dev",
-    "build": "mkdir -p dist && bun compile --trim packages/daemon/src/main.ts --outfile dist/remotebox-daemon && bun compile --trim packages/daemon/src/cli.ts --outfile dist/remotebox",
-    "start": "./dist/remotebox-daemon",
+    "dev": "bun run packages/daemon/src/cli.ts",
+    "build": "mkdir -p dist && bun compile --trim packages/daemon/src/cli.ts --outfile dist/remotebox",
+    "start": "./dist/remotebox",
     "typecheck": "bun check --no-script -p packages/daemon/tsconfig.json && bun check --no-script -p apps/router/tsconfig.json && bun check --no-script -p apps/executor/tsconfig.json && bun check --no-script -p tsconfig.infra.json",
+    "test": "bun test packages apps",
     "lint": "bun lint --no-script && effect-tsgo diagnostics --project tsconfig.infra.json && effect-tsgo diagnostics --project packages/daemon/tsconfig.json",
     "infra:plan": "bunx alchemy plan --stage prod",
     "infra:deploy": "bunx alchemy deploy --stage prod",

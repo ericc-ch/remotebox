@@ -1,0 +1,144 @@
+import * as Config from "effect/Config";
+import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
+import { NodeConfig } from "./node-config.ts";
+
+const VERSION = "2026.12.2";
+const SHA256: Partial<Record<NodeJS.Architecture, readonly [string, string]>> = {
+  x64: [
+    "amd64",
+    "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2",
+  ],
+  arm64: [
+    "arm64",
+    "4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947",
+  ],
+};
+
+const METRICS_ADDRESS = "127.0.0.1:4892";
+const FIRST_RESTART = Duration.seconds(1);
+const SLOWEST_RESTART = Duration.seconds(30);
+
+export class CloudflaredUnavailable extends Data.TaggedError(
+  "CloudflaredUnavailable",
+)<{ readonly message: string }> {}
+
+/** The installed cloudflared, or else a pinned release kept in the data folder. */
+const findCloudflared = Effect.fn("findCloudflared")(function* () {
+  const installed = Bun.which("cloudflared");
+  if (installed !== null) return installed;
+
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dataHome = yield* Config.String("XDG_DATA_HOME").pipe(
+    Config.orElse(() =>
+      Config.String("HOME").pipe(
+        Config.map((home) => path.join(home, ".local", "share")),
+      ),
+    ),
+  );
+  const file = path.join(dataHome, "remotebox", `cloudflared-${VERSION}`);
+  if (yield* fs.exists(file)) return file;
+
+  const release = SHA256[process.arch];
+  if (release === undefined) {
+    return yield* new CloudflaredUnavailable({
+      message: `Install cloudflared: there is no download for ${process.arch}`,
+    });
+  }
+  const [arch, expected] = release;
+  yield* Effect.logInfo(`Downloading cloudflared ${VERSION}`);
+  const response = yield* HttpClient.get(
+    `https://github.com/cloudflare/cloudflared/releases/download/${VERSION}/cloudflared-linux-${arch}`,
+  ).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+  const bytes = new Uint8Array(yield* response.arrayBuffer);
+  const digest = yield* Digest.Digest;
+  if ((yield* digest.digestHex(Digest.sha256, bytes)) !== expected) {
+    return yield* new CloudflaredUnavailable({
+      message: "The downloaded cloudflared does not match its checksum",
+    });
+  }
+  yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+  // Renamed into place, so a partial write is never run.
+  yield* fs.writeFile(`${file}.new`, bytes, { mode: 0o755 });
+  yield* fs.rename(`${file}.new`, file);
+  return file;
+});
+
+/** Keeps cloudflared running. A restart leaves the daemon and its jobs alone. */
+export class Tunnel extends Context.Service<Tunnel>()(
+  "@remotebox/daemon/Tunnel",
+  {
+    make: Effect.gen(function* () {
+      const { tunnelToken } = yield* NodeConfig;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const http = yield* HttpClient.HttpClient;
+
+      const runOnce = Effect.gen(function* () {
+        const cloudflared = yield* findCloudflared();
+        const handle = yield* spawner.spawn(
+          ChildProcess.make(
+            cloudflared,
+            [
+              "tunnel",
+              "--no-autoupdate",
+              "--loglevel",
+              "warn",
+              "--metrics",
+              METRICS_ADDRESS,
+              "run",
+            ],
+            {
+              // Not an argument: every user can read those in ps.
+              env: { TUNNEL_TOKEN: Redacted.make(tunnelToken) },
+              extendEnv: true,
+              stdin: "ignore",
+              stdout: "inherit",
+              stderr: "inherit",
+              forceKillAfter: "5 seconds",
+            },
+          ),
+        );
+        const status = yield* handle.exitStatus;
+        yield* Effect.logWarning("cloudflared stopped, restarting", status);
+      }).pipe(
+        Effect.scoped,
+        Effect.catch((error) =>
+          Effect.logError("cloudflared could not run, trying again", error),
+        ),
+      );
+
+      yield* runOnce.pipe(
+        Effect.repeat(
+          Schedule.min([
+            Schedule.exponential(FIRST_RESTART),
+            Schedule.spaced(SLOWEST_RESTART),
+          ]),
+        ),
+        Effect.forkScoped,
+      );
+
+      const isConnected = Effect.fn("Tunnel.isConnected")(function* () {
+        // cloudflared answers 503 while it has no connection.
+        const response = yield* http.get(`http://${METRICS_ADDRESS}/ready`);
+        return response.status === 200;
+      }, Effect.orElseSucceed(() => false));
+
+      return { isConnected };
+    }),
+  },
+) {
+  static readonly layer = Layer.effect(this, this.make);
+}

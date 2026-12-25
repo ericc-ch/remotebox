@@ -113,6 +113,13 @@ export const HealthResponse = Schema.Struct({
 });
 export type HealthResponse = typeof HealthResponse.Type;
 
+export const StatusResponse = Schema.Struct({
+  node: Schema.String,
+  publicUrl: Schema.String,
+  connected: Schema.Boolean,
+});
+export type StatusResponse = typeof StatusResponse.Type;
+
 export class JobNotFound extends Schema.TaggedError<JobNotFound, { readonly brand: unique symbol }>()(
   "JobNotFound",
   {

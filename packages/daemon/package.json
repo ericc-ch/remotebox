@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --watch src/main.ts",
-    "start": "bun run src/main.ts",
+    "dev": "bun run src/cli.ts",
+    "start": "bun run src/cli.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -20,6 +20,8 @@ const NodeSpecSchema = Schema.Struct({
 const RemoteboxConfigSchema = Schema.Struct({
   zone: Schema.String,
   ownerEmail: Schema.optionalKey(Schema.String),
+  /** Zero Trust team domain, such as `you.cloudflareaccess.com`. */
+  accessTeam: Schema.String,
   defaultNode: Schema.String,
   bridgePort: Schema.optionalKey(Schema.Int),
   t3Origin: Schema.optionalKey(Schema.String),
@@ -77,10 +79,13 @@ export default Alchemy.Stack(
       adopt(true),
     );
 
-    const routerHost =
-      stack.stage === "prod"
-        ? `remotebox.${cfg.zone}`
-        : `remotebox-${stack.stage}.${cfg.zone}`;
+    const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
+
+    const routerLabel =
+      stack.stage === "prod" ? "remotebox" : `remotebox-${stack.stage}`;
+    const routerHost = `${routerLabel}.${cfg.zone}`;
+    // One level deep, because the free certificate covers `*.zone` and no deeper.
+    const nodeHostSuffix = `-${routerHost}`;
 
     const provisionedNodes = yield* Effect.forEach(
       Object.entries(cfg.nodes),
@@ -152,21 +157,6 @@ export default Alchemy.Stack(
       .map((n) => n.t3Host)
       .filter((h): h is string => h !== undefined);
 
-    const router = yield* Cloudflare.Worker("Router", {
-      name: `remotebox-router-${stack.stage}`,
-      main: "./apps/router/src/worker.ts",
-      workersDev: false,
-      domain: {
-        name: routerHost,
-        zoneId: zone.zoneId,
-      },
-      env: {
-        DEFAULT_NODE: cfg.defaultNode,
-        NODE_NAMES: bridgeNodeNames,
-        ...vpcBindings,
-      },
-    });
-
     const allowOwner = yield* Cloudflare.Access.Policy("AllowOwner", {
       name: `remotebox-${stack.stage}-allow-owner`,
       decision: "allow",
@@ -220,6 +210,108 @@ export default Alchemy.Stack(
       domain: `${routerHost}/ul`,
       appLauncherVisible: false,
       policies: [bypassUploads],
+    });
+
+    const bypassEnroll = yield* Cloudflare.Access.Policy("BypassEnroll", {
+      name: `remotebox-${stack.stage}-bypass-enroll`,
+      decision: "bypass",
+      include: ["everyone"],
+    });
+
+    // Only what a machine calls before it is enrolled. Approving stays behind the login.
+    const enrollApp = yield* Cloudflare.Access.Application("EnrollApp", {
+      type: "self_hosted",
+      name: `remotebox-${stack.stage}-enroll`,
+      domain: `${routerHost}/enroll/device`,
+      appLauncherVisible: false,
+      policies: [bypassEnroll],
+    });
+
+    const routerIdentity = yield* Cloudflare.Access.ServiceToken(
+      "RouterIdentity",
+      { name: `remotebox-${stack.stage}-router`, duration: "forever" },
+    );
+
+    const allowRouter = yield* Cloudflare.Access.Policy("AllowRouter", {
+      name: `remotebox-${stack.stage}-allow-router`,
+      decision: "non_identity",
+      include: [{ serviceToken: routerIdentity.serviceTokenId }],
+    });
+
+    const nodesApp = yield* Cloudflare.Access.Application("NodesApp", {
+      type: "self_hosted",
+      name: `remotebox-${stack.stage}-nodes`,
+      domain: `*${nodeHostSuffix}`,
+      appLauncherVisible: false,
+      policies: [allowRouter],
+    });
+
+    const enrollToken = yield* Cloudflare.ApiToken.AccountApiToken(
+      "EnrollToken",
+      {
+        name: `remotebox-${stack.stage}-enroll`,
+        policies: [
+          {
+            effect: "allow",
+            permissionGroups: ["Cloudflare Tunnel Write"],
+            resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
+          },
+          {
+            effect: "allow",
+            permissionGroups: ["DNS Write"],
+            resources: zone.zoneId.pipe(
+              Output.map((zoneId) => ({
+                [`com.cloudflare.api.account.zone.${zoneId}`]: "*",
+              })),
+            ),
+          },
+        ],
+      },
+    );
+
+    const database = yield* Cloudflare.D1.Database("Registry", {
+      name: `remotebox-${stack.stage}`,
+      migrations: "./migrations",
+    });
+
+    // After the Access apps, so it is never reachable without them.
+    const router = yield* Cloudflare.Worker("Router", {
+      name: `remotebox-router-${stack.stage}`,
+      main: "./apps/router/src/worker.ts",
+      workersDev: false,
+      domain: {
+        name: routerHost,
+        zoneId: zone.zoneId,
+      },
+      env: {
+        DEFAULT_NODE: cfg.defaultNode,
+        DB: database,
+        ENROLL_LIMIT: Cloudflare.RateLimit("ENROLL_LIMIT", {
+          namespaceId: 4891,
+          simple: { limit: 60, period: 60 },
+        }),
+        NODE_HOST_SUFFIX: nodeHostSuffix,
+        TUNNEL_PREFIX: `remotebox-${stack.stage}`,
+        ACCOUNT_ID: accountId,
+        ZONE_ID: zone.zoneId,
+        CLOUDFLARE_API_TOKEN: enrollToken.value,
+        ACCESS_ISSUER: `https://${cfg.accessTeam}`,
+        ACCESS_AUD: application.aud,
+        ACCESS_EMAIL: ownerEmail,
+        NODE_CLIENT_ID: routerIdentity.clientId,
+        // Cloudflare shows it once, on creation, so it is missing only if state was lost.
+        NODE_CLIENT_SECRET: routerIdentity.clientSecret.pipe(
+          Output.mapEffect((secret) =>
+            secret === undefined
+              ? Effect.die(
+                  "The router's service token secret is lost. Raise its clientSecretVersion.",
+                )
+              : Effect.succeed(secret),
+          ),
+        ),
+        NODE_NAMES: bridgeNodeNames,
+        ...vpcBindings,
+      },
     });
 
     const t3Rulesets =
@@ -284,6 +376,8 @@ export default Alchemy.Stack(
       accessAud: application.aud,
       downloadsAccessApplicationId: downloadsApp.applicationId,
       uploadsAccessApplicationId: uploadsApp.applicationId,
+      enrollAccessApplicationId: enrollApp.applicationId,
+      nodesAccessApplicationId: nodesApp.applicationId,
       ...t3Rulesets,
     };
   }),

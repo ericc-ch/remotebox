@@ -8,7 +8,7 @@ import * as Jwt from "effect/jose/Jwt";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { DaemonConfig } from "./config.ts";
+import { NodeConfig } from "./node-config.ts";
 
 const MAX_JWT_LENGTH = 16_384;
 
@@ -23,7 +23,9 @@ export class AccessAuth extends HttpApiMiddleware.Service<AccessAuth>()(
     security: {
       cfAccessJwt: HttpApiSecurity.apiKey({
         in: "header",
-        key: "Cf-Access-Jwt-Assertion",
+        // The router copies the caller's login here. Access on this machine's own
+        // hostname fills Cf-Access-Jwt-Assertion with the router's.
+        key: "X-Remotebox-Assertion",
       }),
     },
   },
@@ -31,7 +33,7 @@ export class AccessAuth extends HttpApiMiddleware.Service<AccessAuth>()(
   static readonly layer = Layer.effect(
     this,
     Effect.gen(function* () {
-      const config = yield* DaemonConfig;
+      const { access } = yield* NodeConfig;
       const jwks = yield* Jwks.Jwks;
       const signature = yield* Signature.Signature;
 
@@ -47,8 +49,8 @@ export class AccessAuth extends HttpApiMiddleware.Service<AccessAuth>()(
               credential,
               {
                 algorithms: ["RS256"],
-                issuer: config.cfAccessIssuer,
-                audience: config.cfAccessAud,
+                issuer: access.issuer,
+                audience: access.audience,
                 clockTolerance: "30 seconds",
                 requiredClaims: ["exp"],
               },
@@ -63,7 +65,9 @@ export class AccessAuth extends HttpApiMiddleware.Service<AccessAuth>()(
               Effect.mapError(() => new HttpApiError.Unauthorized()),
             );
 
-            if (verified.claims.email.toLowerCase() !== config.cfAccessEmail) {
+            if (
+              verified.claims.email.toLowerCase() !== access.email.toLowerCase()
+            ) {
               yield* Effect.logWarning("CF Access JWT email mismatch");
               return yield* new HttpApiError.Unauthorized();
             }

@@ -4,7 +4,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 
 /** Path of the user-only socket between the daemon and the `remotebox` CLI. */
 export const socketPathConfig = Config.String("REMOTEBOX_SOCKET").pipe(
@@ -17,14 +16,7 @@ export const socketPathConfig = Config.String("REMOTEBOX_SOCKET").pipe(
 );
 
 const rawConfig = Config.all({
-  host: Config.String("REMOTEBOX_HOST").pipe(Config.withDefault("127.0.0.1")),
-  port: Config.Port("REMOTEBOX_PORT").pipe(Config.withDefault(4891)),
   socketPath: socketPathConfig,
-  publicUrl: Config.option(Config.URL("REMOTEBOX_PUBLIC_URL")),
-  nodeName: Config.option(Config.NonEmptyString("REMOTEBOX_NODE")),
-  cfAccessIssuer: Config.String("CF_ACCESS_ISSUER"),
-  cfAccessAud: Config.Array(Schema.Trim, "CF_ACCESS_AUD"),
-  cfAccessEmail: Config.String("CF_ACCESS_EMAIL"),
   homeDir: Config.String("HOME").pipe(Config.withDefault(process.cwd())),
   xdgStateHome: Config.option(Config.String("XDG_STATE_HOME")),
   logDir: Config.option(Config.String("REMOTEBOX_LOG_DIR")),
@@ -72,8 +64,6 @@ export class DaemonConfig extends Context.Service<DaemonConfig>()(
       );
       return {
         ...config,
-        cfAccessIssuer: config.cfAccessIssuer.replace(/\/+$/, ""),
-        cfAccessEmail: config.cfAccessEmail.toLowerCase(),
         defaultCwd: homeDir,
         logDir: Option.getOrElse(logDir, () =>
           path.join(stateHome, "remotebox"),

@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import * as BunHttpClient from "@effect/platform-bun/BunHttpClient";
 import * as BunRuntime from "@effect/platform-bun/BunRuntime";
 import * as BunServices from "@effect/platform-bun/BunServices";
@@ -10,11 +11,21 @@ import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { socketPathConfig } from "./config.ts";
+import { DaemonLive } from "./daemon.ts";
+import { enroll, leave } from "./enroll.ts";
 import { LocalApi } from "./local-api.ts";
+import {
+  loadNodeConfig,
+  NodeConfig,
+  removeNodeConfig,
+  saveNodeConfig,
+} from "./node-config.ts";
 import {
   type JobActionRequest,
   JobId,
@@ -327,11 +338,120 @@ const job = Command.make("job", { id: jobId }, ({ id }) =>
   Command.withSubcommands([jobTail, jobInput, jobEof, jobKill]),
 );
 
-const remotebox = Command.make("remotebox").pipe(
+const DEFAULT_ROUTER = "https://remotebox.ericc.ch";
+
+const enrollFlags = {
+  name: Flag.String("name").pipe(
+    Flag.withDescription("Name for this machine (default: its hostname)"),
+    Flag.optional,
+  ),
+  url: Flag.String("url").pipe(
+    Flag.withDescription(`Router to enroll with (default ${DEFAULT_ROUTER})`),
+    Flag.withDefault(DEFAULT_ROUTER),
+  ),
+};
+
+const enrollAndSave = Effect.fn("enrollAndSave")(function* (flags: {
+  readonly name: Option.Option<string>;
+  readonly url: string;
+}) {
+  const name = Option.getOrElse(flags.name, () =>
+    hostname().split(".", 1).join("").toLowerCase(),
+  );
+  const config = yield* enroll(flags.url, name);
+  const file = yield* saveNodeConfig(config);
+  yield* Console.error(`Approved. Saved to ${file}`);
+  return config;
+});
+
+const isRunning = callDaemon((client) => client.jobs()).pipe(
+  Effect.as(true),
+  Effect.orElseSucceed(() => false),
+);
+
+const login = Command.make("login", enrollFlags, (flags) =>
+  Effect.gen(function* () {
+    yield* enrollAndSave(flags);
+    if (yield* isRunning) {
+      yield* Console.error("Restart remotebox to use the new login.");
+    }
+  }),
+).pipe(
+  Command.withShortDescription("Add this machine, or add it again"),
   Command.withDescription(
-    "One-time file links and background jobs on this machine. Every command has its own --help with examples.",
+    "Add this machine without starting it. Prints a link to approve in a browser. Using a name that is taken replaces the machine that has it.",
   ),
   Command.withExamples([
+    { command: "remotebox login --name desktop", description: "Pick a name" },
+  ]),
+);
+
+const logout = Command.make(
+  "logout",
+  {},
+  Effect.fn(function* () {
+    const config = yield* loadNodeConfig();
+    if (Option.isNone(config)) {
+      yield* Console.error("This machine is not enrolled");
+      return;
+    }
+    const removed = yield* leave(config.value);
+    yield* removeNodeConfig();
+    yield* Console.error(
+      removed
+        ? `Removed ${config.value.node}. Stop remotebox if it is still running.`
+        : `The router had already dropped this machine. Deleted its login.`,
+    );
+  }),
+).pipe(
+  Command.withShortDescription("Remove this machine"),
+  Command.withDescription(
+    "Remove this machine from the router and delete its login. Its tunnel stops working at once.",
+  ),
+);
+
+const status = Command.make(
+  "status",
+  {},
+  Effect.fn(function* () {
+    if (Option.isNone(yield* loadNodeConfig())) {
+      yield* Console.log("Not enrolled. Run remotebox to add this machine.");
+      return;
+    }
+    const { node, publicUrl, connected } = yield* callDaemon((client) =>
+      client.status(),
+    );
+    yield* Console.log(
+      `${node}  ${connected ? "connected" : "not connected"}  ${publicUrl}`,
+    );
+  }),
+).pipe(Command.withShortDescription("Show whether this machine is connected"));
+
+const run = Effect.fn("run")(function* (
+  flags: Parameters<typeof enrollAndSave>[0],
+) {
+  if (yield* isRunning) {
+    yield* Console.error(
+      "remotebox is already running. See remotebox --help for what it can do.",
+    );
+    return;
+  }
+  const saved = yield* loadNodeConfig();
+  const config = Option.isSome(saved)
+    ? saved.value
+    : yield* enrollAndSave(flags);
+  yield* Effect.logInfo(`Starting as ${config.node}`);
+  return yield* Layer.launch(
+    DaemonLive.pipe(Layer.provide(Layer.succeed(NodeConfig, config))),
+  );
+});
+
+const remotebox = Command.make("remotebox", enrollFlags, run).pipe(
+  Command.withDescription(
+    "Run this machine's side of Remotebox, adding the machine first if needed. The subcommands make one-time file links and handle background jobs. Each has its own --help with examples.",
+  ),
+  Command.withExamples([
+    { command: "remotebox", description: "Connect this machine" },
     {
       command: "remotebox share shot.png",
       description: "Get a file off this machine",
@@ -345,10 +465,18 @@ const remotebox = Command.make("remotebox").pipe(
       description: "Read a background job's output",
     },
   ]),
-  Command.withSubcommands([share, receive, jobs, job]),
+  Command.withSubcommands([
+    share,
+    receive,
+    jobs,
+    job,
+    login,
+    logout,
+    status,
+  ]),
 );
 
 Command.run(remotebox, { version: "0.1.0" }).pipe(
-  Effect.provide(BunServices.layer),
+  Effect.provide(Layer.merge(BunServices.layer, FetchHttpClient.layer)),
   BunRuntime.runMain,
 );

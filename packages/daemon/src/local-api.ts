@@ -14,6 +14,7 @@ import {
   ReceiveRequest,
   ReceiveResponse,
   ShareResponse,
+  StatusResponse,
 } from "./schema.ts";
 
 /**
@@ -21,6 +22,9 @@ import {
  * Unix socket, so it carries no Access login and must never join the public API.
  */
 const LocalGroup = HttpApiGroup.make("local").add(
+  HttpApiEndpoint.get("status", "/status", {
+    success: StatusResponse,
+  }),
   HttpApiEndpoint.get("jobs", "/jobs", {
     success: JobListResponse,
   }),

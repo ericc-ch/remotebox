@@ -4,32 +4,33 @@ import * as FileSystem from "effect/FileSystem";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { DaemonConfig } from "./config.ts";
 import { DownloadStore } from "./downloads.ts";
 import { JobManager } from "./jobs.ts";
 import { LocalApi } from "./local-api.ts";
-import { InvalidRequest } from "./schema.ts";
+import { NodeConfig } from "./node-config.ts";
+import { Tunnel } from "./tunnel.ts";
 import { UploadStore } from "./uploads.ts";
 
 const publicLink = Effect.fn("publicLink")(function* (
   route: "dl" | "ul",
   token: string,
 ) {
-  const { publicUrl, nodeName } = yield* DaemonConfig;
-  if (Option.isNone(publicUrl) || Option.isNone(nodeName)) {
-    return yield* new InvalidRequest({
-      message:
-        "Set REMOTEBOX_PUBLIC_URL and REMOTEBOX_NODE in daemon.env to create links",
-    });
-  }
-  const node = encodeURIComponent(nodeName.value);
-  return new URL(`/${route}/${node}/${token}`, publicUrl.value).href;
+  const { publicUrl, node } = yield* NodeConfig;
+  return new URL(`/${route}/${node}/${token}`, publicUrl).href;
 });
 
 const LocalGroupLive = HttpApiBuilder.group(LocalApi, "local", (handlers) =>
   handlers
+    .handle(
+      "status",
+      Effect.fnUntraced(function* () {
+        const { node, publicUrl } = yield* NodeConfig;
+        const tunnel = yield* Tunnel;
+        return { node, publicUrl, connected: yield* tunnel.isConnected() };
+      }),
+    )
     .handle("jobs", () =>
       JobManager.use((manager) =>
         Effect.map(manager.list(), (jobs) => ({ jobs })),

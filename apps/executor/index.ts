@@ -14,7 +14,7 @@ import {
 } from "apps";
 import type { MutationContext } from "apps";
 import { approveShellExec } from "./approval.js";
-import { REMOTEBOX_HOST, REMOTEBOX_NODES, REMOTEBOX_URL } from "./config.js";
+import { REMOTEBOX_HOST, REMOTEBOX_URL } from "./config.js";
 
 const nodeStatusSchema = object({
   name: string(),
@@ -85,7 +85,8 @@ const execTool = mutation(
     input: object({
       node: string({
         minLength: 1,
-        description: `Machine to run on: ${REMOTEBOX_NODES.join(", ")}. Defaults to ${REMOTEBOX_NODES[0]}.`,
+        description:
+          "Machine to run on. Leave it out for the default one. An unknown name fails with the names there are.",
       }).optional(),
       command: string({
         minLength: 1,
