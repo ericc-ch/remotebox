@@ -7,4 +7,4 @@ dist/
 *.aot
 *.log
 .DS_Store
-apps/executor/config.ts
+packages/executor/config.ts

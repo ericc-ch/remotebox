@@ -23,7 +23,7 @@ jobs:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       # The real one is private to a deployment, and the type checker needs it.
-      - run: cp apps/executor/config.example.ts apps/executor/config.ts
+      - run: cp packages/executor/config.example.ts packages/executor/config.ts
       - run: bun run typecheck
       - run: bun run lint
       - run: bun run test

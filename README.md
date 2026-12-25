@@ -29,8 +29,8 @@ agent -> Access -> router Worker -> Access -> tunnel -> cloudflared -> daemon
 ```
 
 - **`packages/daemon`**: the `remotebox` binary. It enrolls the machine, runs `cloudflared` as a child process, and serves `/health`, `/exec`, `/dl/:token` and `/ul/:token` on `127.0.0.1:4891`. It also serves its own subcommands (`share`, `receive`, `jobs`, `job`) on a user-only Unix socket. Agents run those through `shell.exec`.
-- **`apps/router`**: a Worker at `https://remotebox.example.com`. It looks machines up in D1 and proxies `/nodes/:node/*`, `/dl/:node/:token` and `/ul/:node/:token` to `https://<node>-remotebox.example.com`. It also handles enrollment, creating each machine's tunnel and DNS record through Cloudflare's API.
-- **`apps/executor`**: an Executor app exposing one tool, `shell.exec`, with an optional `node`.
+- **`packages/router`**: a Worker at `https://remotebox.example.com`. It looks machines up in D1 and proxies `/nodes/:node/*`, `/dl/:node/:token` and `/ul/:node/:token` to `https://<node>-remotebox.example.com`. It also handles enrollment, creating each machine's tunnel and DNS record through Cloudflare's API.
+- **`packages/executor`**: an Executor app exposing one tool, `shell.exec`, with an optional `node`.
 - **`alchemy.run.ts`**: the infrastructure for all of it, plus a tunnel, WAF and rate limits for a machine that runs T3 Code. Adding a machine doesn't involve it.
 
 ### Who is checked where
@@ -65,11 +65,11 @@ Before destroying a stage, remove its machines on `/enroll`. Alchemy doesn't kno
 
 ## Deploy the Executor app
 
-Copy `apps/executor/config.example.ts` to `config.ts` and fill in the host.
+Copy `packages/executor/config.example.ts` to `config.ts` and fill in the host.
 
 ```bash
-executor apps create --name "Remotebox" --files apps/executor
-executor apps deploy --app <app-id> --files apps/executor
+executor apps create --name "Remotebox" --files packages/executor
+executor apps deploy --app <app-id> --files packages/executor
 ```
 
 Connect your **Remotebox** account in Executor via **Sign in with Cloudflare Access**.

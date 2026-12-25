@@ -256,7 +256,7 @@ export default Alchemy.Stack(
     // After the Access apps, so it is never reachable without them.
     const router = yield* Cloudflare.Worker("Router", {
       name: `remotebox-router-${stack.stage}`,
-      main: "./apps/router/src/worker.ts",
+      main: "./packages/router/src/worker.ts",
       workersDev: false,
       domain: {
         name: routerHost,
