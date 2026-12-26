@@ -296,7 +296,7 @@ const jobKill = Command.make(
 const job = Command.make("job").pipe(
   Command.withShortDescription("List, check, write to or stop jobs"),
   Command.withDescription(
-    "Every command an agent runs through shell.exec is a job. One in the background, or that outlives its timeout with onTimeout keep_running, carries on here. Its output is in its log file, so read that with tail, grep or cat.",
+    "Every command an agent runs through shell.exec is a job. One in the background, or that outlives its timeoutMs with onTimeout keep_running, carries on here. Its output is in its log file, so read that with tail, grep or cat.",
   ),
   Command.withSubcommands([jobList, jobStatus, jobInput, jobEof, jobKill]),
 );

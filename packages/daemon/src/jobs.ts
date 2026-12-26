@@ -336,7 +336,7 @@ export class JobManager extends Context.Service<JobManager>()(
         }
         // In the daemon's scope, so the timeout holds after a caller hangs up.
         const waiting = yield* awaitExit(job).pipe(
-          Effect.timeoutOption(Duration.seconds(input.timeout)),
+          Effect.timeoutOption(Duration.millis(input.timeoutMs)),
           Effect.map(Option.isNone),
           Effect.tap((timedOut) =>
             timedOut && input.onTimeout === "kill"

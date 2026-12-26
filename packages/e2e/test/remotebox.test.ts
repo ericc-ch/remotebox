@@ -72,7 +72,7 @@ const exec = Effect.fn("exec")(function* (command: string, options: object = {})
     command,
     cwd: "/tmp",
     mode: "foreground",
-    timeout: 30,
+    timeoutMs: 30_000,
     onTimeout: "kill",
     ...options,
   }).pipe(
@@ -159,10 +159,11 @@ test("a request that leaves something out is refused, and told what", () =>
       const foreground = { ...base, mode: "foreground", onTimeout: "kill" };
       const refusals: ReadonlyArray<readonly [object, string]> = [
         [base, "mode"],
-        [foreground, "timeout"],
-        [{ ...foreground, timeout: 5, onTimeout: "wait" }, "keep_running"],
-        [{ ...foreground, timeout: 300 }, "1 to 60"],
-        [{ ...base, mode: "background", timeout: 5 }, "timeout"],
+        [foreground, "timeoutMs"],
+        [{ ...foreground, timeoutMs: 5000, onTimeout: "wait" }, "keep_running"],
+        [{ ...foreground, timeoutMs: 60 }, "1000 to 60000"],
+        [{ ...foreground, timeoutMs: 300_000 }, "1000 to 60000"],
+        [{ ...base, mode: "background", timeoutMs: 5000 }, "timeoutMs"],
         [{ ...base, mode: "background", cwd: "~" }, "absolute path"],
         [{ command: base.command, mode: "background" }, "cwd"],
       ];
@@ -181,8 +182,8 @@ test("a timeout kills the command or leaves it running, as asked", () =>
       const command = "echo started; sleep 300";
       const [killed, kept] = yield* Effect.all(
         [
-          exec(command, { timeout: 2, onTimeout: "kill" }),
-          exec(command, { timeout: 2, onTimeout: "keep_running" }),
+          exec(command, { timeoutMs: 2000, onTimeout: "kill" }),
+          exec(command, { timeoutMs: 2000, onTimeout: "keep_running" }),
         ],
         { concurrency: 2 },
       );
@@ -194,7 +195,7 @@ test("a timeout kills the command or leaves it running, as asked", () =>
       expect(yield* machine.run(`remotebox job kill ${kept.jobId}`)).toContain("exited SIGTERM");
 
       // It holds even when the caller doesn't wait for it.
-      const left = yield* exec("sleep 301", { timeout: 4 }).pipe(Effect.timeoutOption("2 seconds"));
+      const left = yield* exec("sleep 301", { timeoutMs: 4000 }).pipe(Effect.timeoutOption("2 seconds"));
       expect(left._tag).toBe("None");
       expect(yield* machine.run("remotebox job list --running")).toContain("sleep 301");
       yield* Effect.sleep("4 seconds");

@@ -1,6 +1,6 @@
 {
   "name": "remotebox-executor",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "A shell on your personal Linux machines",
   "private": true,
   "type": "module",

@@ -7,8 +7,10 @@ export type JobId = typeof JobId.Type;
 export const KillSignal = Schema.Literals(["SIGTERM", "SIGKILL", "SIGINT"]);
 export type KillSignal = typeof KillSignal.Type;
 
-/** Seconds. Cloudflare gives up on a request that stays silent much longer. */
-const MAX_TIMEOUT = 60;
+/** Refuses a number that was meant as seconds. */
+const MIN_TIMEOUT_MS = 1_000;
+/** Cloudflare gives up on a request that stays silent much longer. */
+const MAX_TIMEOUT_MS = 60_000;
 
 const ExecFields = {
   command: Schema.NonEmptyString,
@@ -21,11 +23,11 @@ const ExecFields = {
 export const ForegroundRequest = Schema.Struct({
   ...ExecFields,
   mode: Schema.Literal("foreground"),
-  timeout: Schema.Int.check(
+  timeoutMs: Schema.Int.check(
     Schema.isBetween(
-      { minimum: 1, maximum: MAX_TIMEOUT },
+      { minimum: MIN_TIMEOUT_MS, maximum: MAX_TIMEOUT_MS },
       {
-        message: `timeout is in seconds, 1 to ${MAX_TIMEOUT}. Use mode "background" for longer work`,
+        message: `timeoutMs is in milliseconds, ${MIN_TIMEOUT_MS} to ${MAX_TIMEOUT_MS}. Use mode "background" for longer work`,
       },
     ),
   ),
@@ -36,7 +38,7 @@ export const ForegroundRequest = Schema.Struct({
 export const BackgroundRequest = Schema.Struct({
   ...ExecFields,
   mode: Schema.Literal("background"),
-  timeout: Schema.optional(Schema.Never),
+  timeoutMs: Schema.optional(Schema.Never),
   onTimeout: Schema.optional(Schema.Never),
 });
 
@@ -66,7 +68,7 @@ export type JobSnapshot = typeof JobSnapshot.Type;
 
 export const ExecResponse = Schema.Struct({
   ...JobSnapshot.fields,
-  /** Whether `timeout` ran out, so `onTimeout` applied. */
+  /** Whether `timeoutMs` ran out, so `onTimeout` applied. */
   timedOut: Schema.Boolean,
 });
 export type ExecResponse = typeof ExecResponse.Type;

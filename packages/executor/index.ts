@@ -110,15 +110,15 @@ const execTool = mutation(
       }),
       mode: string({
         description:
-          '"foreground" waits for the command to end, and needs timeout and onTimeout. "background" returns at once with a running job, for servers and long work, and takes neither.',
+          '"foreground" waits for the command to end, and needs timeoutMs and onTimeout. "background" returns at once with a running job, for servers and long work, and takes neither.',
       }),
-      timeout: number({
+      timeoutMs: number({
         description:
-          "Seconds to wait in the foreground, 1 to 60. The reply's timedOut says whether it ran out.",
+          "Milliseconds to wait in the foreground, 1000 to 60000. The reply's timedOut says whether it ran out.",
       }).optional(),
       onTimeout: string({
         description:
-          'What happens when timeout runs out: "kill" stops the command, "keep_running" leaves it as a background job.',
+          'What happens when timeoutMs runs out: "kill" stops the command, "keep_running" leaves it as a background job.',
       }).optional(),
       interactive: boolean({
         description:
