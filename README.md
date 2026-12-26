@@ -4,22 +4,29 @@ Connect your personal Linux machines to cloud AI agents through [Executor](https
 
 ## Add a machine
 
-You need your own router first: see [Deploy the router](#deploy-the-router). Then download `remotebox-linux-x64` or `remotebox-linux-arm64` from the [latest release](https://github.com/ericc-ch/remotebox/releases/latest) and run it with your router's address:
+You need your own router first: see [Deploy the router](#deploy-the-router). Then download `remotebox-linux-x64` or `remotebox-linux-arm64` from the [latest release](https://github.com/ericc-ch/remotebox/releases/latest) and add the machine with your router's address and a name for it:
 
 ```bash
 install -m 755 remotebox-linux-x64 ~/.local/bin/remotebox
-remotebox --url https://remotebox.example.com
+remotebox login --url https://remotebox.example.com --name desktop
 ```
 
-It prints a link and a code. Open the link, check that the code matches, and approve. The machine is named after its hostname unless you pass `--name`. The address is remembered, so from then on plain `remotebox` is enough.
+It prints a link and a code. Open the link, check that the code matches, and approve. Then connect the machine:
 
-`remotebox` runs in the foreground. To start it at boot, use your own service manager; [`systemd/remotebox.service`](systemd/remotebox.service) is an example user unit.
+```bash
+remotebox daemon --download-cloudflared
+```
+
+With `cloudflared` installed, pass `--cloudflared "$(command -v cloudflared)"` instead. A download is checked against a pinned checksum. `remotebox daemon --help` lists the limits you can change, with their defaults.
+
+`remotebox daemon` runs in the foreground. To start it at boot, use your own service manager; [`systemd/remotebox.service`](systemd/remotebox.service) is an example user unit.
 
 - `remotebox status` shows whether it is connected.
 - `remotebox logout` removes the machine. For one you no longer have, open `/enroll` on the router and remove it there.
-- `remotebox login` enrolls again without starting. Using a name that is taken replaces the machine that has it.
+- Logging in with a name that is taken moves it to the new machine. The approval page warns about it.
+- `remotebox login --port` changes the daemon's local port, 4891, if something else uses it.
 
-`cloudflared` is used from `PATH`, or downloaded once and checked against a pinned checksum. On NixOS, build from source, since the release binary needs `nix-ld`.
+On NixOS, build from source, since the release binary needs `nix-ld`.
 
 ## Architecture
 
@@ -28,11 +35,11 @@ agent -> Access -> router Worker -> Access -> tunnel -> cloudflared -> daemon
         (you)     (D1 registry)    (router only)
 ```
 
-- **`packages/daemon`**: the `remotebox` binary. It enrolls the machine, runs `cloudflared` as a child process, and serves `/health`, `/exec`, `/dl/:token` and `/ul/:token` on `127.0.0.1:4891`. It also serves its own subcommands (`share`, `receive`, `jobs`, `job`) on a user-only Unix socket. Agents run those through `shell.exec`.
+- **`packages/daemon`**: the `remotebox` binary. It enrolls the machine, runs `cloudflared` as a child process, and serves `/health`, `/exec`, `/dl/:token` and `/ul/:token` on `127.0.0.1`. It also serves its own subcommands (`share`, `receive`, `job`) on a user-only Unix socket. Agents run those through `shell.exec`.
 - **`packages/router`**: a Worker at `https://remotebox.example.com`. It looks machines up in D1 and proxies `/nodes/:node/*`, `/dl/:node/:token` and `/ul/:node/:token` to `https://<tunnel-id>-remotebox.example.com`. It also handles enrollment, creating each machine's tunnel and DNS record through Cloudflare's API. Every enrollment gets a new hostname, because Cloudflare keeps sending an old one to its old tunnel for a while.
 - **`packages/protocol`**: the enrollment API, defined once with Effect's `HttpApi`. The router implements it and the daemon calls it.
 - **`packages/e2e`**: the tests. They run the real binary in containers against a deployed stage.
-- **`packages/executor`**: an Executor app exposing one tool, `shell.exec`, with an optional `node`.
+- **`packages/executor`**: an Executor app with two tools: `nodes.list` and `shell.exec`.
 - **`alchemy.run.ts`**: the infrastructure for all of it. Adding a machine doesn't involve it.
 
 ### Who is checked where
@@ -47,7 +54,7 @@ agent -> Access -> router Worker -> Access -> tunnel -> cloudflared -> daemon
 
 ## Deploy the router
 
-Create `~/.config/remotebox/config.json` from [`config.example.json`](config.example.json). `defaultNode` is the machine used when a call names none.
+Create `~/.config/remotebox/config.json` from [`config.example.json`](config.example.json).
 
 The router creates tunnels and DNS records with its own Cloudflare API token. Make one with **Cloudflare Tunnel: Edit** on the account and **DNS: Edit** on the zone, and put it in `.env`:
 

@@ -1,17 +1,30 @@
 import { HealthResponse } from "@remotebox/protocol/health";
+import * as Effect from "effect/Effect";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
+import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as Layer from "effect/Layer";
 import { AccessAuth } from "./auth.ts";
 import { JobManager } from "./jobs.ts";
 import {
   ExecRequest,
+  ExecResponse,
   ExecutionFailed,
   InvalidRequest,
-  JobSnapshot,
 } from "./schema.ts";
+
+/** Says what is wrong with a request. By default the answer is an empty 400. */
+class ExplainInvalid extends HttpApiMiddleware.Service<ExplainInvalid>()(
+  "@remotebox/daemon/ExplainInvalid",
+  { error: InvalidRequest },
+) {
+  static readonly layer = HttpApiMiddleware.layerSchemaErrorTransform(
+    this,
+    ({ cause }) => Effect.fail(new InvalidRequest({ message: cause.message })),
+  );
+}
 
 const ShellGroup = HttpApiGroup.make("shell")
   .add(
@@ -20,10 +33,11 @@ const ShellGroup = HttpApiGroup.make("shell")
     }),
     HttpApiEndpoint.post("exec", "/exec", {
       payload: ExecRequest,
-      success: JobSnapshot,
+      success: ExecResponse,
       error: [InvalidRequest, ExecutionFailed],
     }),
   )
+  .middleware(ExplainInvalid)
   .middleware(AccessAuth);
 
 export const RemoteboxApi = HttpApi.make("remotebox").add(ShellGroup);
@@ -41,5 +55,5 @@ const ShellGroupLive = HttpApiBuilder.group(
 
 export const ApiLive = HttpApiBuilder.layer(RemoteboxApi).pipe(
   Layer.provide(ShellGroupLive),
-  Layer.provide(AccessAuth.layer),
+  Layer.provide([AccessAuth.layer, ExplainInvalid.layer]),
 );

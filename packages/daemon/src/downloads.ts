@@ -52,18 +52,15 @@ export class DownloadStore extends Context.Service<DownloadStore>()(
             });
           }
           const bytes = Number(info.size);
-          if (bytes > config.maxDownloadBytes) {
+          if (bytes > config.maxFileBytes) {
             return yield* new FileTooLarge({
               path,
               bytes,
-              maxBytes: config.maxDownloadBytes,
+              maxBytes: config.maxFileBytes,
             });
           }
 
-          const ttlSeconds = Math.min(
-            request.ttlSeconds ?? config.defaultDownloadTtlSeconds,
-            config.maxDownloadTtlSeconds,
-          );
+          const { ttlSeconds } = request;
           const mimeType = Option.getOrElse(
             Mime.getType(path),
             () => "application/octet-stream",

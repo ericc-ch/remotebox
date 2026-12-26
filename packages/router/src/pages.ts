@@ -1,17 +1,7 @@
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { html } from "hono/html";
 import type { Node } from "./registry.ts";
-
-const STYLE = html`<style>
-:root{color-scheme:light dark}
-body{font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:12vh auto;padding:0 1rem}
-h1{font-size:1.4rem}
-code{font-size:1.5rem;letter-spacing:.1em}
-form{display:inline}
-button,input{font:inherit;padding:.5rem 1rem}
-li{display:flex;justify-content:space-between;align-items:center;margin:.5rem 0}
-ul{padding:0}
-</style>`;
+import { LOGO, STYLE } from "./style.ts";
 
 /** Hono escapes whatever is put into its templates, except other templates. */
 type Html = ReturnType<typeof html>;
@@ -22,7 +12,7 @@ function page(
   status = 200,
   headers: Record<string, string> = {},
 ) {
-  const document = html`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>${STYLE}<h1>${title}</h1>${body}</html>`;
+  const document = html`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title} - Remotebox</title>${STYLE}<body>${LOGO}<main><h1>${title}</h1>${body}</main></body></html>`;
   return HttpServerResponse.html(document.toString()).pipe(
     HttpServerResponse.setStatus(status),
     HttpServerResponse.setHeaders({
@@ -36,8 +26,13 @@ function page(
   );
 }
 
-const button = (action: string, field: string, value: string, label: string) =>
-  html`<form method="post" action="/enroll/${action}"><input type="hidden" name="${field}" value="${value}"><button>${label}</button></form>`;
+const button = (
+  action: "approve" | "deny" | "remove",
+  field: string,
+  value: string,
+  label: string,
+) =>
+  html`<form method="post" action="/enroll/${action}"><input type="hidden" name="${field}" value="${value}"><button class="button ${action === "approve" ? "approve" : "deny"}">${label}</button></form>`;
 
 export const messagePage = (title: string, text: string, status = 200) =>
   page(title, html`<p>${text}</p>`, status);
@@ -49,10 +44,10 @@ export const approvePage = (
 ) =>
   page(
     `Add ${node}?`,
-    html`<p>Approve only if this machine shows the same code:</p><p><code>${userCode}</code></p>${
+    html`<p>Your agents will be able to run commands on this machine. Approve only if it shows the same code:</p><div class="code">${userCode}</div>${
       replaces &&
-      html`<p><strong>${node} is already enrolled.</strong> Approving disconnects the machine that has the name now.</p>`
-    }${button("approve", "code", userCode, "Approve")} ${button("deny", "code", userCode, "Deny")}`,
+      html`<p class="warning"><strong>${node} is already added.</strong> Approving disconnects the machine that has the name now.</p>`
+    }<div class="actions">${button("approve", "code", userCode, "Approve")}${button("deny", "code", userCode, "Deny")}</div>`,
   );
 
 export const addingPage = (node: string, userCode: string) =>
@@ -63,24 +58,24 @@ export const addingPage = (node: string, userCode: string) =>
 export const approvedPage = (node: string) =>
   messagePage(
     `${node} added`,
-    "It connects in a few seconds. You can close this page.",
+    "Start remotebox daemon on it to connect it. You can close this page.",
   );
 
 export const removePage = (node: string) =>
   page(
     `Remove ${node}?`,
-    html`<p>Commands stop reaching it at once. To add it back, you need to run remotebox login on it.</p>${button("remove", "node", node, "Remove")} <a href="/enroll">Cancel</a>`,
+    html`<p>Commands stop reaching it at once. To add it back, run remotebox logout and then remotebox login on it.</p><div class="actions">${button("remove", "node", node, "Remove")}<a class="button secondary" href="/enroll">Cancel</a></div>`,
   );
 
 export const managePage = (nodes: ReadonlyArray<Node>) =>
   page(
-    "Remotebox machines",
+    "Your machines",
     html`${
       nodes.length === 0
-        ? html`<p>None enrolled.</p>`
-        : html`<ul>${nodes.map(
+        ? html`<p class="subtle">None added yet.</p>`
+        : html`<ul class="machines">${nodes.map(
             ({ name }) =>
-              html`<li>${name} <a href="/enroll/remove?node=${name}">Remove</a></li>`,
+              html`<li>${name}<a class="button secondary small" href="/enroll/remove?node=${name}">Remove</a></li>`,
           )}</ul>`
-    }<form action="/enroll"><input name="code" placeholder="ABCD-EFGH" aria-label="Code" required> <button>Add</button></form>`,
+    }<div class="divider"></div><form class="field" action="/enroll"><label for="code">Add a machine</label><input id="code" name="code" placeholder="Code from remotebox login" autocomplete="off" required><button class="button primary">Continue</button></form>`,
   );

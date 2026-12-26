@@ -3,10 +3,16 @@ import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Schema from "effect/Schema";
 
+/** The local port a machine's daemon listens on, where its tunnel leads. */
+export const Port = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: 65_535 }),
+);
+
 /** What a machine gets from enrolling, and keeps in its `node.json`. */
 export const NodeConfigFields = Schema.Struct({
   node: Schema.NonEmptyString,
   publicUrl: Schema.String,
+  port: Port,
   tunnelToken: Schema.NonEmptyString,
   access: Schema.Struct({
     issuer: Schema.NonEmptyString,
@@ -40,7 +46,7 @@ export class TooManyRequests extends Schema.TaggedError<TooManyRequests, { reado
 const DeviceGroup = HttpApiGroup.make("device")
   .add(
     HttpApiEndpoint.post("start", "/start", {
-      payload: Schema.Struct({ node: Schema.String }),
+      payload: Schema.Struct({ node: Schema.String, port: Port }),
       success: Schema.Struct({
         deviceCode: Schema.String,
         userCode: Schema.String,

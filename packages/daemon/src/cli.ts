@@ -1,7 +1,7 @@
-import { hostname } from "node:os";
 import * as BunHttpClient from "@effect/platform-bun/BunHttpClient";
 import * as BunRuntime from "@effect/platform-bun/BunRuntime";
 import * as BunServices from "@effect/platform-bun/BunServices";
+import { Port } from "@remotebox/protocol/enroll";
 import * as ByteSize from "effect/ByteSize";
 import * as Argument from "effect/cli/Argument";
 import * as CliError from "effect/cli/CliError";
@@ -17,10 +17,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Schema from "effect/Schema";
-import { socketPathConfig } from "./config.ts";
+import { DaemonConfig, socketPathConfig } from "./config.ts";
 import { DaemonLive } from "./daemon.ts";
 import { version } from "../package.json";
-import { EnrollFailed, enroll, leave } from "./enroll.ts";
+import { enroll, leave } from "./enroll.ts";
 import { LocalApi } from "./local-api.ts";
 import {
   loadNodeConfig,
@@ -59,12 +59,12 @@ const callDaemon = Effect.fn("callDaemon")(function* <A>(
   );
 });
 
-function summaryLine(job: JobSummary): string {
+function describeJob(job: JobSummary): string {
   const outcome =
     job.status === "running"
       ? "running"
       : `exited ${job.signal ?? job.exitCode ?? "unknown"}`;
-  return `${job.jobId}  ${outcome}  ${Duration.format(Duration.millis(job.durationMs))}`;
+  return `${job.jobId}  ${outcome}  ${Duration.format(Duration.millis(job.durationMs))}  ${job.logPath}  ${firstLine(job.command)}`;
 }
 
 function firstLine(command: string): string {
@@ -76,19 +76,16 @@ const ttl = Flag.Int("ttl").pipe(
   Flag.withSchema(TtlSeconds),
   Flag.withMetavar("seconds"),
   Flag.withDescription(
-    "Seconds until the link expires, 5 to 300 (default 60)",
+    "Seconds until the link expires, 5 to 300 (default: 60)",
   ),
-  Flag.optional,
+  Flag.withDefault(60),
 );
-
-const ttlSeconds = (value: Option.Option<number>) =>
-  Option.isSome(value) ? { ttlSeconds: value.value } : {};
 
 const share = Command.make(
   "share",
   {
     file: Argument.String("file").pipe(
-      Argument.withDescription("File to share, up to 100 MB"),
+      Argument.withDescription("File to share. The daemon's --max-file-bytes limits its size"),
     ),
     ttl,
   },
@@ -96,7 +93,7 @@ const share = Command.make(
     const path = yield* Path.Path;
     const link = yield* callDaemon((client) =>
       client.share({
-        payload: { path: path.resolve(file), ...ttlSeconds(ttl) },
+        payload: { path: path.resolve(file), ttlSeconds: ttl },
       }),
     );
     yield* Console.log(link.url);
@@ -140,7 +137,7 @@ const receive = Command.make(
     const path = yield* Path.Path;
     const link = yield* callDaemon((client) =>
       client.receive({
-        payload: { path: path.resolve(file), overwrite, ...ttlSeconds(ttl) },
+        payload: { path: path.resolve(file), overwrite, ttlSeconds: ttl },
       }),
     );
     yield* Console.log(link.url);
@@ -169,41 +166,38 @@ const receive = Command.make(
   ]),
 );
 
-const jobs = Command.make(
-  "jobs",
+const jobList = Command.make(
+  "list",
   {
-    all: Flag.Boolean("all").pipe(
-      Flag.withAlias("a"),
-      Flag.withDescription("Include finished jobs"),
+    running: Flag.Boolean("running").pipe(
+      Flag.withDescription("Leave out finished jobs"),
       Flag.withDefault(false),
     ),
   },
-  Effect.fn(function* ({ all }) {
-    const list = yield* callDaemon((client) => client.jobs());
-    const shown = list.jobs.filter((job) => all || job.status === "running");
+  Effect.fn(function* ({ running }) {
+    const { jobs } = yield* callDaemon((client) => client.jobs());
+    const shown = jobs.filter((job) => !running || job.status === "running");
     if (shown.length === 0) {
-      yield* Console.error(all ? "No jobs" : "No running jobs");
+      yield* Console.error(running ? "No running jobs" : "No jobs");
       return;
     }
-    yield* Console.log(
-      shown
-        .map((job) => `${summaryLine(job)}  ${firstLine(job.command)}`)
-        .join("\n"),
-    );
+    yield* Console.log(shown.map(describeJob).join("\n"));
   }),
 ).pipe(
-  Command.withShortDescription("List running jobs"),
+  Command.withShortDescription("List jobs, newest first"),
   Command.withDescription(
-    "List running jobs, newest first: id, state, run time and command. The daemon remembers the last 100 jobs and forgets them when it restarts.",
+    "List jobs, newest first: id, state, run time, log file and command. The daemon forgets them when it restarts, and the oldest finished ones past --max-jobs.",
   ),
   Command.withExamples([
-    { command: "remotebox jobs", description: "What is running now" },
-    { command: "remotebox jobs --all", description: "Finished jobs too" },
+    { command: "remotebox job list", description: "Finished jobs too" },
+    { command: "remotebox job list --running", description: "Only running ones" },
   ]),
 );
 
 const jobId = Argument.String("id").pipe(
-  Argument.withDescription("The jobId from exec, or an id from remotebox jobs"),
+  Argument.withDescription(
+    "The jobId from exec, or an id from remotebox job list",
+  ),
   Argument.withSchema(JobId),
 );
 
@@ -211,47 +205,21 @@ const actOnJob = Effect.fn("actOnJob")(function* (
   id: JobId,
   payload: JobActionRequest,
 ) {
-  const snapshot = yield* callDaemon((client) =>
+  const job = yield* callDaemon((client) =>
     client.job({ params: { jobId: id }, payload }),
   );
-  yield* Console.error(`${summaryLine(snapshot)}  ${snapshot.logPath}`);
-  return snapshot;
+  yield* Console.log(describeJob(job));
 });
 
-const jobTail = Command.make(
-  "tail",
-  {
-    id: jobId,
-    bytes: Flag.Int("bytes").pipe(
-      Flag.withSchema(Schema.Int.check(Schema.isGreaterThan(0))),
-      Flag.withMetavar("count"),
-      Flag.withDescription(
-        "Print only the last this many bytes (default: all that is kept, 32 KB)",
-      ),
-      Flag.optional,
-    ),
-  },
-  Effect.fn(function* ({ id, bytes }) {
-    const snapshot = yield* actOnJob(id, {
-      action: "tail",
-      ...(Option.isSome(bytes) ? { maxBytes: bytes.value } : {}),
-    });
-    if (snapshot.truncated) {
-      yield* Console.error("Earlier output is in the log file.");
-    }
-    yield* Console.log(snapshot.output);
-  }),
+const jobStatus = Command.make("status", { id: jobId }, ({ id }) =>
+  actOnJob(id, { action: "status" }),
 ).pipe(
-  Command.withShortDescription("Print a job's latest output"),
+  Command.withShortDescription("Show a job's state"),
   Command.withDescription(
-    "Print a job's latest output, stdout and stderr together. It returns at once and doesn't follow. The log file, whose path goes to stderr, holds the first 5 MB.",
+    "Show a job's state, run time, log file and command. Read its output from the log file.",
   ),
   Command.withExamples([
-    { command: "remotebox job tail <id>", description: "Output so far" },
-    {
-      command: "remotebox job tail <id> --bytes 2000",
-      description: "Just the end",
-    },
+    { command: "remotebox job status <id>", description: "Is it still running?" },
   ]),
 );
 
@@ -290,7 +258,7 @@ const jobInput = Command.make(
 );
 
 const jobEof = Command.make("eof", { id: jobId }, ({ id }) =>
-  Effect.asVoid(actOnJob(id, { action: "eof" })),
+  actOnJob(id, { action: "eof" }),
 ).pipe(
   Command.withShortDescription("Close a job's stdin"),
   Command.withDescription(
@@ -306,11 +274,11 @@ const jobKill = Command.make(
   {
     id: jobId,
     signal: Flag.Literals("signal", ["SIGTERM", "SIGINT", "SIGKILL"]).pipe(
-      Flag.withDescription("Signal to send first (default SIGTERM)"),
+      Flag.withDescription("Signal to send first (default: SIGTERM)"),
       Flag.withDefault("SIGTERM"),
     ),
   },
-  ({ id, signal }) => Effect.asVoid(actOnJob(id, { action: "kill", signal })),
+  ({ id, signal }) => actOnJob(id, { action: "kill", signal }),
 ).pipe(
   Command.withShortDescription("Stop a job"),
   Command.withDescription(
@@ -325,82 +293,62 @@ const jobKill = Command.make(
   ]),
 );
 
-const job = Command.make("job", { id: jobId }, ({ id }) =>
-  Effect.asVoid(actOnJob(id, { action: "status" })),
-).pipe(
-  Command.withShortDescription("Check, read, write to or stop a job"),
+const job = Command.make("job").pipe(
+  Command.withShortDescription("List, check, write to or stop jobs"),
   Command.withDescription(
-    "Show a job's state, or act on it with a subcommand. Every exec command is a job, and one that outlives exec's waitMs keeps running in the background.",
+    "Every command an agent runs through shell.exec is a job. One in the background, or that outlives its timeout with onTimeout keep_running, carries on here. Its output is in its log file, so read that with tail, grep or cat.",
   ),
-  Command.withExamples([
-    { command: "remotebox job <id>", description: "Is it still running?" },
-    { command: "remotebox job tail <id>", description: "Output so far" },
-    { command: "remotebox job kill <id>", description: "Stop it" },
-  ]),
-  Command.withSubcommands([jobTail, jobInput, jobEof, jobKill]),
+  Command.withSubcommands([jobList, jobStatus, jobInput, jobEof, jobKill]),
 );
 
-const enrollFlags = {
-  name: Flag.String("name").pipe(
-    Flag.withDescription("Name for this machine (default: its hostname)"),
-    Flag.optional,
-  ),
-  url: Flag.String("url").pipe(
-    Flag.withDescription(
-      "Your router, such as https://remotebox.example.com. Only needed the first time",
-    ),
-    Flag.optional,
-  ),
-};
-
-const enrollAndSave = Effect.fn("enrollAndSave")(function* (flags: {
-  readonly name: Option.Option<string>;
-  readonly url: Option.Option<string>;
-}) {
-  const saved = yield* loadNodeConfig();
-  const url = Option.orElse(flags.url, () =>
-    Option.map(saved, ({ publicUrl }) => publicUrl),
-  );
-  if (Option.isNone(url)) {
-    return yield* new EnrollFailed({
-      message:
-        "Which router? Pass its address, such as --url https://remotebox.example.com",
-    });
-  }
-  const name = Option.getOrElse(flags.name, () =>
-    hostname().split(".", 1).join("").toLowerCase(),
-  );
-  const config = yield* enroll(url.value, name);
-  const file = yield* saveNodeConfig(config);
-  yield* Console.error(`Approved. Saved to ${file}`);
-  return config;
-});
-
-const isRunning = callDaemon((client) => client.jobs()).pipe(
+const isRunning = callDaemon((client) => client.status()).pipe(
   Effect.as(true),
   Effect.orElseSucceed(() => false),
 );
 
-const login = Command.make("login", enrollFlags, (flags) =>
-  Effect.gen(function* () {
-    yield* enrollAndSave(flags);
-    if (yield* isRunning) {
-      yield* Console.error("Restart remotebox to use the new login.");
+const login = Command.make(
+  "login",
+  {
+    url: Flag.String("url").pipe(
+      Flag.withDescription("Your router, such as https://remotebox.example.com"),
+    ),
+    name: Flag.String("name").pipe(
+      Flag.withDescription(
+        "What agents call this machine: lowercase letters, digits and dashes",
+      ),
+    ),
+    port: Flag.Int("port").pipe(
+      Flag.withSchema(Port),
+      Flag.withDescription(
+        "Local port for the daemon, where the tunnel will lead (default: 4891)",
+      ),
+      Flag.withDefault(4891),
+    ),
+  },
+  Effect.fn(function* ({ url, name, port }) {
+    const saved = yield* loadNodeConfig();
+    if (Option.isSome(saved)) {
+      return yield* new CliError.UserError({
+        cause: "AlreadyAdded",
+        userMessage: `This machine is already added as "${saved.value.node}". Remove it first with: remotebox logout`,
+      });
     }
+    const config = yield* enroll(url, { node: name, port });
+    const file = yield* saveNodeConfig(config);
+    yield* Console.error(
+      `Approved. Saved to ${file}\nConnect it with: remotebox daemon`,
+    );
   }),
 ).pipe(
-  Command.withShortDescription("Add this machine, or add it again"),
+  Command.withShortDescription("Add this machine to your router"),
   Command.withDescription(
-    "Add this machine without starting it. Prints a link to approve in a browser. Using a name that is taken replaces the machine that has it.",
+    "Add this machine to your router. Prints a link to approve in a browser, and saves the login once you do. It doesn't connect the machine: remotebox daemon does. A name that is taken moves to this machine, which the approval page warns about.",
   ),
   Command.withExamples([
     {
-      command: "remotebox login --url https://remotebox.example.com",
-      description: "Add this machine to your router",
-    },
-    {
-      command: "remotebox login --name desktop",
-      description: "Add it again under another name",
+      command:
+        "remotebox login --url https://remotebox.example.com --name desktop",
+      description: "Add this machine as desktop",
     },
   ]),
 );
@@ -411,7 +359,7 @@ const logout = Command.make(
   Effect.fn(function* () {
     const config = yield* loadNodeConfig();
     if (Option.isNone(config)) {
-      yield* Console.error("This machine is not enrolled");
+      yield* Console.error("This machine is not added");
       return;
     }
     const removed = yield* leave(config.value);
@@ -434,7 +382,9 @@ const status = Command.make(
   {},
   Effect.fn(function* () {
     if (Option.isNone(yield* loadNodeConfig())) {
-      yield* Console.log("Not enrolled. Run remotebox to add this machine.");
+      yield* Console.log(
+        "Not added. Add this machine with: remotebox login",
+      );
       return;
     }
     const { node, publicUrl, connected } = yield* callDaemon((client) =>
@@ -445,41 +395,139 @@ const status = Command.make(
     );
     if (!connected) {
       yield* Console.error(
-        "If this lasts, the machine may have been removed. Add it back with: remotebox login",
+        "If this lasts, the machine may have been removed. Add it back with: remotebox logout, then remotebox login",
       );
     }
   }),
 ).pipe(Command.withShortDescription("Show whether this machine is connected"));
 
-const run = Effect.fn("run")(function* (
-  flags: Parameters<typeof enrollAndSave>[0],
-) {
-  if (yield* isRunning) {
-    yield* Console.error(
-      "remotebox is already running. See remotebox --help for what it can do.",
-    );
-    return;
-  }
-  const saved = yield* loadNodeConfig();
-  const config = Option.isSome(saved)
-    ? saved.value
-    : yield* enrollAndSave(flags);
-  yield* Effect.logInfo(`Starting as ${config.node}`);
-  return yield* Layer.launch(
-    DaemonLive.pipe(Layer.provide(Layer.succeed(NodeConfig, config))),
+const count = (name: string, fallback: number, description: string) =>
+  Flag.Int(name).pipe(
+    Flag.withSchema(Schema.Int.check(Schema.isGreaterThan(0))),
+    Flag.withDescription(`${description} (default: ${fallback})`),
+    Flag.withDefault(fallback),
   );
-});
 
-const remotebox = Command.make("remotebox", enrollFlags, run).pipe(
+const daemon = Command.make(
+  "daemon",
+  {
+    cloudflared: Flag.File("cloudflared", { mustExist: true }).pipe(
+      Flag.withDescription("Path of the cloudflared to run"),
+      Flag.optional,
+    ),
+    downloadCloudflared: Flag.Boolean("download-cloudflared").pipe(
+      Flag.withDescription(
+        "Download a pinned cloudflared into ~/.local/share/remotebox the first time, and run that",
+      ),
+      Flag.withDefault(false),
+    ),
+    logDir: Flag.Directory("log-dir").pipe(
+      Flag.withDescription(
+        "Folder for the jobs' log files (default: ~/.local/state/remotebox)",
+      ),
+      Flag.optional,
+    ),
+    metricsPort: Flag.Int("metrics-port").pipe(
+      Flag.withSchema(Port),
+      Flag.withDescription(
+        "Local port cloudflared reports its state on (default: 4892)",
+      ),
+      Flag.withDefault(4892),
+    ),
+    maxJobs: count(
+      "max-jobs",
+      100,
+      "Jobs to remember. Past this, the oldest finished ones are forgotten and their logs deleted",
+    ),
+    maxOutputBytes: count(
+      "max-output-bytes",
+      32_768,
+      "How much of the end of a command's output exec returns",
+    ),
+    maxLogBytes: count(
+      "max-log-bytes",
+      10 * 1024 * 1024,
+      "Size at which a job's log moves to <log>.1, replacing the one there, and starts over",
+    ),
+    maxFileBytes: count(
+      "max-file-bytes",
+      100 * 1024 * 1024,
+      "Largest file share and receive accept",
+    ),
+  },
+  Effect.fn(function* ({ downloadCloudflared: _, logDir, ...limits }) {
+    const node = yield* loadNodeConfig();
+    if (Option.isNone(node)) {
+      return yield* new CliError.UserError({
+        cause: "NotAdded",
+        userMessage:
+          "This machine is not added yet. Add it with: remotebox login --url <router> --name <name>",
+      });
+    }
+    if (yield* isRunning) {
+      return yield* new CliError.UserError({
+        cause: "AlreadyRunning",
+        userMessage: "The daemon is already running. See: remotebox status",
+      });
+    }
+    const directories = yield* UserDirectories.UserDirectories;
+    const config = {
+      ...limits,
+      socketPath: yield* socketPathConfig,
+      home: yield* directories.home,
+      logDir: Option.isSome(logDir)
+        ? logDir.value
+        : yield* directories.state("remotebox"),
+    };
+    yield* Effect.logInfo(`Starting as ${node.value.node}`, config);
+    return yield* Layer.launch(
+      DaemonLive.pipe(
+        Layer.provide(Layer.succeed(DaemonConfig, config)),
+        Layer.provide(Layer.succeed(NodeConfig, node.value)),
+      ),
+    );
+  }),
+).pipe(
+  Command.validate(({ cloudflared, downloadCloudflared }) =>
+    Option.isSome(cloudflared) === downloadCloudflared
+      ? Effect.fail(
+          new CliError.ValidationError({
+            message:
+              "Say where cloudflared comes from: either --cloudflared <path> or --download-cloudflared",
+          }),
+        )
+      : Effect.void,
+  ),
+  Command.withShortDescription("Connect this machine and run its jobs"),
   Command.withDescription(
-    "Run this machine's side of Remotebox, adding the machine first if needed. The subcommands make one-time file links and handle background jobs. Each has its own --help with examples.",
+    "Connect this machine and run the commands agents send. Runs in the foreground until stopped, and stopping it stops its jobs. Add the machine first with remotebox login.",
   ),
   Command.withExamples([
     {
-      command: "remotebox --url https://remotebox.example.com",
-      description: "Add this machine to your router and connect it",
+      command: 'remotebox daemon --cloudflared "$(command -v cloudflared)"',
+      description: "Use the installed cloudflared",
     },
-    { command: "remotebox", description: "Connect it from then on" },
+    {
+      command: "remotebox daemon --download-cloudflared",
+      description: "Let it fetch its own",
+    },
+  ]),
+);
+
+const remotebox = Command.make("remotebox").pipe(
+  Command.withDescription(
+    "Give your cloud agents a shell on this machine. Each command has its own --help with examples.",
+  ),
+  Command.withExamples([
+    {
+      command:
+        "remotebox login --url https://remotebox.example.com --name desktop",
+      description: "Add this machine, once",
+    },
+    {
+      command: "remotebox daemon --download-cloudflared",
+      description: "Connect it",
+    },
     {
       command: "remotebox share shot.png",
       description: "Get a file off this machine",
@@ -489,18 +537,18 @@ const remotebox = Command.make("remotebox", enrollFlags, run).pipe(
       description: "Put a file on this machine",
     },
     {
-      command: "remotebox job tail <id>",
-      description: "Read a background job's output",
+      command: "remotebox job list --running",
+      description: "See what is running",
     },
   ]),
   Command.withSubcommands([
-    share,
-    receive,
-    jobs,
-    job,
     login,
     logout,
     status,
+    daemon,
+    share,
+    receive,
+    job,
   ]),
 );
 

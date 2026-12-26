@@ -8,7 +8,6 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as Jwks from "effect/jose/Jwks";
 import * as Layer from "effect/Layer";
 import { ApiLive } from "./api.ts";
-import { DaemonConfig } from "./config.ts";
 import { DownloadRouteLive, DownloadStore } from "./downloads.ts";
 import { JobManager } from "./jobs.ts";
 import { LocalLive } from "./local.ts";
@@ -16,14 +15,17 @@ import { NodeConfig } from "./node-config.ts";
 import { Tunnel } from "./tunnel.ts";
 import { UploadRouteLive, UploadStore } from "./uploads.ts";
 
-const ServerLive = BunHttpServer.layer({
-  hostname: "127.0.0.1",
-  // Every machine's tunnel is set up to use this port.
-  port: 4891,
-  // Stopping the daemon stops its jobs too, so there is little to wait for
-  // in an exec call that is still waiting on one.
-  gracefulShutdownTimeout: "2 seconds",
-});
+const ServerLive = Layer.unwrap(
+  NodeConfig.useSync(({ port }) =>
+    BunHttpServer.layer({
+      hostname: "127.0.0.1",
+      port,
+      // Stopping the daemon stops its jobs too, so there is little to wait for
+      // in an exec call that is still waiting on one.
+      gracefulShutdownTimeout: "2 seconds",
+    }),
+  ),
+);
 
 const JwksLive = Layer.unwrap(
   Effect.gen(function* () {
@@ -56,7 +58,6 @@ export const DaemonLive = LocalLive.pipe(
   Layer.provide(DownloadStore.layer),
   Layer.provide(UploadStore.layer),
   Layer.provide(SecureRandom.layerWebCrypto),
-  Layer.provide(DaemonConfig.layer),
   Layer.provide(Digest.layerWebCrypto),
   Layer.provide(FetchHttpClient.layer),
 );

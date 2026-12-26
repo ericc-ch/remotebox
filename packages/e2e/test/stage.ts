@@ -100,7 +100,8 @@ export class Machines extends Context.Service<Machines>()(
             "--volume",
             `${certificates}:/etc/ssl/certs/ca-certificates.crt:ro`,
           ],
-          [IMAGE, "remotebox", "--name", node, "--url", url],
+          [IMAGE, "bash", "-c"],
+          `remotebox login --url ${url} --name ${node} && exec remotebox daemon --download-cloudflared --max-log-bytes 1000000`,
         ].flat();
         yield* Effect.acquireRelease(output("docker", args), () =>
           Effect.ignore(output("docker", ["rm", "--force", container])),

@@ -21,7 +21,6 @@ export class RouterConfig extends Context.Service<RouterConfig>()(
   {
     make: Effect.gen(function* () {
       const config = yield* Config.all({
-        defaultNode: Config.NonEmptyString("DEFAULT_NODE"),
         /** What follows the tunnel's ID in a machine's hostname, such as `-remotebox.example.com`. */
         nodeHostSuffix: Config.NonEmptyString("NODE_HOST_SUFFIX"),
         tunnelPrefix: Config.NonEmptyString("TUNNEL_PREFIX"),

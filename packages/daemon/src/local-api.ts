@@ -9,7 +9,7 @@ import {
   JobId,
   JobListResponse,
   JobNotFound,
-  JobSnapshot,
+  JobSummary,
   ShareRequest,
   ReceiveRequest,
   ReceiveResponse,
@@ -31,7 +31,7 @@ const LocalGroup = HttpApiGroup.make("local").add(
   HttpApiEndpoint.post("job", "/jobs/:jobId", {
     params: { jobId: JobId },
     payload: JobActionRequest,
-    success: JobSnapshot,
+    success: JobSummary,
     error: [JobNotFound, InvalidRequest, ExecutionFailed],
   }),
   HttpApiEndpoint.post("share", "/share", {

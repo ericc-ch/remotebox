@@ -22,10 +22,10 @@ const connect = (routerUrl: string) =>
 /** Shows a code and waits until the owner approves it in a browser. */
 export const enroll = Effect.fn("enroll")(function* (
   routerUrl: string,
-  node: string,
+  { node, port }: { readonly node: string; readonly port: number },
 ) {
   const { device } = yield* connect(routerUrl);
-  const started = yield* device.start({ payload: { node } }).pipe(
+  const started = yield* device.start({ payload: { node, port } }).pipe(
     Effect.catchTags({
       InvalidNodeName: ({ message }) => new EnrollFailed({ message }),
       TooManyRequests: ({ message }) => new EnrollFailed({ message }),

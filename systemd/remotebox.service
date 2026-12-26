@@ -3,7 +3,7 @@ Description=Remotebox
 ConditionPathExists=%h/.config/remotebox/node.json
 
 [Service]
-ExecStart=%h/.local/bin/remotebox
+ExecStart=%h/.local/bin/remotebox daemon --download-cloudflared
 Restart=on-failure
 RestartSec=3s
 

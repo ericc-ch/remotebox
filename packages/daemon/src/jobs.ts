@@ -6,6 +6,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
@@ -20,6 +21,7 @@ import * as Stream from "effect/Stream";
 import { DaemonConfig } from "./config.ts";
 import {
   type ExecRequest,
+  type ExecResponse,
   ExecutionFailed,
   InvalidRequest,
   type JobActionRequest,
@@ -27,12 +29,15 @@ import {
   JobNotFound,
   type JobSnapshot,
   type JobSummary,
+  type KillSignal,
 } from "./schema.ts";
 
 /** How long a job gets to stop by itself before SIGKILL. Without it a job that ignores SIGTERM blocks kill and shutdown for good. */
 const FORCE_KILL_AFTER = Duration.seconds(5);
 /** How long to read on after exit. The process can end before its output is read, and a child it left behind can hold the pipe open. */
 const DRAIN_GRACE = Duration.seconds(1);
+
+const NEWLINE = 10;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -62,13 +67,14 @@ interface TrackedJob {
   readonly drained: Deferred.Deferred<void>;
 }
 
+const previousLog = (logPath: string) => `${logPath}.1`;
+
 function lastBytes(bytes: Uint8Array, count: number): Uint8Array {
   return bytes.subarray(Math.max(0, bytes.byteLength - count));
 }
 
-function decodeTail(output: OutputTail, maxBytes: number) {
-  const tail = lastBytes(output.bytes, maxBytes);
-  const truncated = output.totalBytes > tail.byteLength;
+function decodeTail({ bytes: tail, totalBytes }: OutputTail) {
+  const truncated = totalBytes > tail.byteLength;
   // The cut can land inside a character. Its leftover bytes look like 10xxxxxx.
   const start = truncated
     ? Math.max(0, tail.findIndex((byte) => (byte & 0xc0) !== 0x80))
@@ -118,14 +124,10 @@ export class JobManager extends Context.Service<JobManager>()(
 
       const snapshotOf = Effect.fn("JobManager.snapshotOf")(function* (
         job: TrackedJob,
-        maxBytes = config.maxOutputBytes,
       ) {
         const summary = yield* summaryOf(job);
         const output = yield* Ref.get(job.output);
-        return {
-          ...summary,
-          ...decodeTail(output, maxBytes),
-        } satisfies JobSnapshot;
+        return { ...summary, ...decodeTail(output) } satisfies JobSnapshot;
       });
 
       const awaitExit = (job: TrackedJob) =>
@@ -152,9 +154,49 @@ export class JobManager extends Context.Service<JobManager>()(
         );
         yield* Effect.forEach(
           oldest,
-          (job) => fs.remove(job.logPath).pipe(Effect.ignore),
+          ({ logPath }) =>
+            Effect.forEach([logPath, previousLog(logPath)], (file) =>
+              Effect.ignore(fs.remove(file, { force: true })),
+            ),
           { discard: true },
         );
+      });
+
+      /**
+       * Appends to a job's log. A full log moves aside, which keeps the newest
+       * output in the file. A job whose log can't be written still runs.
+       */
+      const openLog = Effect.fn("JobManager.openLog")(function* (
+        logPath: string,
+      ) {
+        const previous = previousLog(logPath);
+        const sizeRef = yield* Ref.make(0);
+        const append = (bytes: Uint8Array) =>
+          Ref.update(sizeRef, (size) => size + bytes.byteLength).pipe(
+            Effect.andThen(
+              fs.writeFile(logPath, bytes, { flag: "a", mode: 0o600 }),
+            ),
+          );
+        // So the file exists from the start, for a job that prints nothing.
+        yield* Effect.ignore(append(new Uint8Array()));
+        return Effect.fnUntraced(function* (chunk: Uint8Array) {
+          const size = yield* Ref.get(sizeRef);
+          let rest = chunk;
+          if (size > 0 && size + chunk.byteLength > config.maxLogBytes) {
+            // Ends the full log with a whole line, if one ends in this chunk.
+            const lineEnd = chunk.indexOf(NEWLINE) + 1;
+            yield* append(chunk.subarray(0, lineEnd));
+            rest = chunk.subarray(lineEnd);
+            yield* fs.rename(logPath, previous);
+            yield* Ref.set(sizeRef, 0);
+            yield* append(
+              textEncoder.encode(
+                `[remotebox] The log was full and starts over here. The part before this is in ${previous}, and anything older is gone.\n`,
+              ),
+            );
+          }
+          yield* append(rest);
+        }, (write) => Effect.ignore(write));
       });
 
       // Uninterruptible, so a caller that hangs up can't leave a process that
@@ -165,7 +207,7 @@ export class JobManager extends Context.Service<JobManager>()(
         const startedAt = yield* Clock.currentTimeMillis;
         const seq = yield* Ref.updateAndGet(seqRef, (n) => n + 1);
         const jobId = JobId.make(`job-${startedAt.toString(36)}-${seq}`);
-        const cwd = path.resolve(config.defaultCwd, input.cwd ?? ".");
+        const { cwd } = input;
         const logPath = path.join(config.logDir, `${jobId}.log`);
 
         const cwdInfo = yield* fs.stat(cwd).pipe(
@@ -229,30 +271,18 @@ export class JobManager extends Context.Service<JobManager>()(
         };
         yield* Ref.update(jobsRef, HashMap.set(jobId, job));
 
-        // A job without a log file still runs.
-        const logFile = yield* fs
-          .open(logPath, { flag: "w", mode: 0o600 })
-          .pipe(Scope.provide(jobScope), Effect.option);
-
+        const appendLog = yield* openLog(logPath);
         const drain = handle.all.pipe(
           Stream.runForEach((chunk) =>
             Effect.gen(function* () {
-              const { totalBytes } = yield* Ref.getAndUpdate(
-                job.output,
-                (output) => ({
-                  bytes: lastBytes(
-                    Bytes.concat([output.bytes, chunk]),
-                    config.maxOutputBytes,
-                  ),
-                  totalBytes: output.totalBytes + chunk.byteLength,
-                }),
-              );
-              const room = config.maxLogBytes - totalBytes;
-              if (Option.isSome(logFile) && room > 0) {
-                yield* logFile.value
-                  .writeAll(chunk.subarray(0, room))
-                  .pipe(Effect.ignore);
-              }
+              yield* Ref.update(job.output, (output) => ({
+                bytes: lastBytes(
+                  Bytes.concat([output.bytes, chunk]),
+                  config.maxOutputBytes,
+                ),
+                totalBytes: output.totalBytes + chunk.byteLength,
+              }));
+              yield* appendLog(chunk);
             }),
           ),
           Effect.ignore,
@@ -286,16 +316,40 @@ export class JobManager extends Context.Service<JobManager>()(
         return job;
       }, Effect.uninterruptible);
 
+      const stop = Effect.fn("JobManager.stop")(function* (
+        job: TrackedJob,
+        killSignal: KillSignal,
+      ) {
+        yield* job.handle
+          .kill({ killSignal, forceKillAfter: FORCE_KILL_AFTER })
+          .pipe(Effect.ignore);
+        yield* awaitExit(job);
+      });
+
       const exec = Effect.fn("JobManager.exec")(function* (input: ExecRequest) {
         const job = yield* start(input);
-        const waitMs = Math.min(
-          input.waitMs ?? config.defaultWaitMs,
-          config.maxWaitMs,
+        if (input.mode === "background") {
+          return {
+            ...(yield* snapshotOf(job)),
+            timedOut: false,
+          } satisfies ExecResponse;
+        }
+        // In the daemon's scope, so the timeout holds after a caller hangs up.
+        const waiting = yield* awaitExit(job).pipe(
+          Effect.timeoutOption(Duration.seconds(input.timeout)),
+          Effect.map(Option.isNone),
+          Effect.tap((timedOut) =>
+            timedOut && input.onTimeout === "kill"
+              ? stop(job, "SIGTERM")
+              : Effect.void,
+          ),
+          Effect.forkIn(daemonScope),
         );
-        yield* awaitExit(job).pipe(
-          Effect.timeoutOption(Duration.millis(waitMs)),
-        );
-        return yield* snapshotOf(job);
+        const timedOut = yield* Fiber.join(waiting);
+        return {
+          ...(yield* snapshotOf(job)),
+          timedOut,
+        } satisfies ExecResponse;
       });
 
       const act = Effect.fn("JobManager.act")(function* (
@@ -310,8 +364,6 @@ export class JobManager extends Context.Service<JobManager>()(
         switch (request.action) {
           case "status":
             break;
-          case "tail":
-            return yield* snapshotOf(job, request.maxBytes);
           case "stdin":
             if (exited) {
               return yield* new InvalidRequest({
@@ -335,16 +387,10 @@ export class JobManager extends Context.Service<JobManager>()(
             // After both, the process group is gone and its id can belong to
             // someone else. After exit alone, a child may still hold the output.
             if (exited && (yield* Deferred.isDone(job.drained))) break;
-            yield* job.handle
-              .kill({
-                killSignal: request.signal,
-                forceKillAfter: FORCE_KILL_AFTER,
-              })
-              .pipe(Effect.ignore);
-            yield* awaitExit(job);
+            yield* stop(job, request.signal);
             break;
         }
-        return yield* snapshotOf(job);
+        return yield* summaryOf(job);
       });
 
       const list = Effect.fn("JobManager.list")(function* () {
@@ -357,6 +403,7 @@ export class JobManager extends Context.Service<JobManager>()(
         const jobs = yield* list();
         return {
           ok: true as const,
+          home: config.home,
           uptimeMs: (yield* Clock.currentTimeMillis) - bootedAt,
           activeJobs: jobs.filter((job) => job.status === "running").length,
         };

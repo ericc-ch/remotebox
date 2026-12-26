@@ -11,7 +11,6 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
-import { RouterConfig } from "./config.ts";
 import { Nodes } from "./nodes.ts";
 
 const HEALTH_TIMEOUT = "3 seconds";
@@ -33,7 +32,6 @@ const loginHeaders = (headers: Headers.Headers) =>
   });
 
 const listNodes = Effect.gen(function* () {
-  const { defaultNode } = yield* RouterConfig;
   const nodes = yield* Nodes;
   const { headers } = yield* HttpServerRequest.HttpServerRequest;
 
@@ -50,9 +48,10 @@ const listNodes = Effect.gen(function* () {
         Effect.timeout(HEALTH_TIMEOUT),
         Effect.match({
           onFailure: ({ message }) => ({ name, online: false, error: message }),
-          onSuccess: ({ uptimeMs, activeJobs }) => ({
+          onSuccess: ({ home, uptimeMs, activeJobs }) => ({
             name,
             online: true,
+            home,
             uptimeMs,
             activeJobs,
           }),
@@ -61,7 +60,6 @@ const listNodes = Effect.gen(function* () {
   });
 
   return json({
-    defaultNode,
     nodes: yield* Effect.forEach(yield* nodes.names(), check, {
       concurrency: "unbounded",
     }),
@@ -119,23 +117,9 @@ const proxy = Effect.fn("proxy")(function* (
 const unreachable = (node: string, reason: string) =>
   Effect.succeed(json({ error: `Node "${node}" is unreachable: ${reason}` }, 502));
 
-const defaultNode = RouterConfig.useSync((config) => config.defaultNode);
-
-const proxyToDefault = (options: { readonly forwardLogin: boolean }) =>
-  Effect.gen(function* () {
-    const { url } = yield* HttpServerRequest.HttpServerRequest;
-    return yield* proxy(yield* defaultNode, url, options);
-  });
-
 const link = (kind: "dl" | "ul") => {
   const method = kind === "dl" ? "GET" : "PUT";
   return [
-    HttpRouter.route(
-      method,
-      `/${kind}/:token`,
-      proxyToDefault({ forwardLogin: false }),
-      { redactedParams: ["token"] },
-    ),
     HttpRouter.route(
       method,
       `/${kind}/:node/:token`,
@@ -170,7 +154,6 @@ export const NodeRoutesLive = Layer.mergeAll(
     ),
     ...link("dl"),
     ...link("ul"),
-    HttpRouter.route("*", "/*", proxyToDefault({ forwardLogin: true })),
   ]),
   // The prefix is cut from the request's url, which leaves the daemon's path.
   HttpRouter.addAll(

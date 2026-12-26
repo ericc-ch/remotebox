@@ -1,6 +1,5 @@
 {
   "zone": "example.com",
   "ownerEmail": "you@example.com",
-  "accessTeam": "you.cloudflareaccess.com",
-  "defaultNode": "desktop"
+  "accessTeam": "you.cloudflareaccess.com"
 }

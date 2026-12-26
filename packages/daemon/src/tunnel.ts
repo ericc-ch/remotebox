@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -14,6 +15,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { DaemonConfig } from "./config.ts";
 import { NodeConfig } from "./node-config.ts";
 
 const VERSION = "2026.12.2";
@@ -28,7 +30,6 @@ const SHA256: Partial<Record<NodeJS.Architecture, readonly [string, string]>> = 
   ],
 };
 
-const METRICS_ADDRESS = "127.0.0.1:4892";
 const FIRST_RESTART = Duration.seconds(1);
 const SLOWEST_RESTART = Duration.seconds(30);
 
@@ -41,11 +42,8 @@ export class CloudflaredUnavailable extends Schema.TaggedError<CloudflaredUnavai
   }
 }
 
-/** The installed cloudflared, or else a pinned release kept in the data folder. */
-const findCloudflared = Effect.fn("findCloudflared")(function* () {
-  const installed = Bun.which("cloudflared");
-  if (installed !== null) return installed;
-
+/** A pinned release, downloaded the first time and kept in the data folder. */
+const downloadCloudflared = Effect.fn("downloadCloudflared")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directories = yield* UserDirectories.UserDirectories;
@@ -58,7 +56,7 @@ const findCloudflared = Effect.fn("findCloudflared")(function* () {
   const release = SHA256[process.arch];
   if (release === undefined) {
     return yield* new CloudflaredUnavailable({
-      message: `Install cloudflared: there is no download for ${process.arch}`,
+      message: `There is no cloudflared download for ${process.arch}. Install it and pass --cloudflared <path>`,
     });
   }
   const [arch, expected] = release;
@@ -86,11 +84,15 @@ export class Tunnel extends Context.Service<Tunnel>()(
   {
     make: Effect.gen(function* () {
       const { tunnelToken } = yield* NodeConfig;
+      const config = yield* DaemonConfig;
+      const metricsAddress = `127.0.0.1:${config.metricsPort}`;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const http = yield* HttpClient.HttpClient;
 
       const runOnce = Effect.gen(function* () {
-        const cloudflared = yield* findCloudflared();
+        const cloudflared = Option.isSome(config.cloudflared)
+          ? config.cloudflared.value
+          : yield* downloadCloudflared();
         const handle = yield* spawner.spawn(
           ChildProcess.make(
             cloudflared,
@@ -100,7 +102,7 @@ export class Tunnel extends Context.Service<Tunnel>()(
               "--loglevel",
               "warn",
               "--metrics",
-              METRICS_ADDRESS,
+              metricsAddress,
               "run",
             ],
             {
@@ -135,7 +137,7 @@ export class Tunnel extends Context.Service<Tunnel>()(
 
       const isConnected = Effect.fn("Tunnel.isConnected")(function* () {
         // cloudflared answers 503 while it has no connection.
-        const response = yield* http.get(`http://${METRICS_ADDRESS}/ready`);
+        const response = yield* http.get(`http://${metricsAddress}/ready`);
         return response.status === 200;
       }, Effect.orElseSucceed(() => false));
 

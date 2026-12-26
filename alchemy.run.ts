@@ -18,7 +18,6 @@ const RemoteboxConfigSchema = Schema.Struct({
   ownerEmail: Schema.optionalKey(Schema.String),
   /** Zero Trust team domain, such as `you.cloudflareaccess.com`. */
   accessTeam: Schema.String,
-  defaultNode: Schema.String,
 });
 
 const RemoteboxConfigFromJson = Schema.fromJsonString(RemoteboxConfigSchema);
@@ -183,7 +182,6 @@ export default Alchemy.Stack(
         zoneId: zone.zoneId,
       },
       env: {
-        DEFAULT_NODE: cfg.defaultNode,
         DB: database,
         START_LIMIT: Cloudflare.RateLimit("START_LIMIT", {
           namespaceId: 4892,

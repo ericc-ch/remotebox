@@ -21,12 +21,15 @@ export type Node = typeof Node.Type;
 const Enrollment = Schema.Struct({
   userCode: Schema.String,
   node: Schema.String,
+  port: Schema.Int,
   status: Schema.Literals(["pending", "approving", "approved"]),
   /** Set from approval until the machine picks up its config. */
   tunnelId: Schema.NullOr(Schema.String),
 });
 
-const Claimed = Schema.Struct({ node: Schema.String });
+/** What a machine asks for when it enrolls. */
+const Claimed = Schema.Struct({ node: Schema.String, port: Schema.Int });
+export type Claimed = typeof Claimed.Type;
 
 /**
  * The enrolled machines, and the enrollments in progress. The router's own
@@ -70,6 +73,7 @@ export class Registry extends Context.Service<Registry>()(
         readonly deviceHash: string;
         readonly userCode: string;
         readonly node: string;
+        readonly port: number;
       }) {
         const now = yield* Clock.currentTimeMillis;
         const expiresAt = now + Duration.toMillis(ENROLLMENT_TTL);
@@ -109,7 +113,7 @@ export class Registry extends Context.Service<Registry>()(
         Request: Schema.Struct({ userCode: Schema.String, now: Schema.Int }),
         Result: Claimed,
         execute: ({ userCode, now }) =>
-          sql`UPDATE enrollments SET status = 'approving' WHERE user_code = ${userCode} AND status = 'pending' AND expires_at > ${now} RETURNING node`,
+          sql`UPDATE enrollments SET status = 'approving' WHERE user_code = ${userCode} AND status = 'pending' AND expires_at > ${now} RETURNING node, port`,
       });
       /** Only one caller gets it, so a double click can't create two tunnels. */
       const claimApproval = Effect.fn("Registry.claimApproval")(function* (

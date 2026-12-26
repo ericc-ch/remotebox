@@ -9,23 +9,24 @@ import {
   number,
   oauth2,
   object,
+  query,
   router,
   string,
 } from "apps";
-import type { MutationContext } from "apps";
+import type { MutationContext, QueryContext } from "apps";
 import { approveShellExec } from "./approval.js";
 import { REMOTEBOX_HOST, REMOTEBOX_URL } from "./config.js";
 
 const nodeStatusSchema = object({
   name: string(),
   online: boolean(),
+  home: string().optional(),
   uptimeMs: number().optional(),
   activeJobs: number().optional(),
   error: string().optional(),
 });
 
 const nodeListSchema = object({
-  defaultNode: string(),
   nodes: array(nodeStatusSchema),
 });
 
@@ -56,6 +57,7 @@ const requirements = {
 };
 
 type MCtx = MutationContext<typeof requirements>;
+type QCtx = QueryContext<typeof requirements>;
 
 const jobSnapshotSchema = object({
   jobId: string(),
@@ -70,35 +72,53 @@ const jobSnapshotSchema = object({
   logPath: string(),
   startedAt: number(),
   durationMs: number(),
+  timedOut: boolean(),
 });
 
-function nodeUrl(node: string | undefined, path: string): string {
-  return node !== undefined && node.length > 0
-    ? `${REMOTEBOX_URL}/nodes/${encodeURIComponent(node)}${path}`
-    : `${REMOTEBOX_URL}${path}`;
-}
+const listTool = query(
+  {
+    description:
+      "List the user's machines: the name to pass as node, whether it is online, its home folder and how many jobs are running.",
+    input: object({}),
+    output: nodeListSchema,
+  },
+  async (ctx: QCtx) => {
+    const response = await ctx.fetch(`${REMOTEBOX_URL}/nodes`, {
+      headers: ctx.user.accounts.remotebox.headers(),
+    });
+    return decodeJson(response, nodeListSchema);
+  },
+);
 
 const execTool = mutation(
   {
     description:
-      "Run a bash command on one of the user's Linux machines. A command still running after waitMs becomes a background job: follow it with `remotebox job tail <jobId>`. Move files with `remotebox share <file>` and `remotebox receive <path>`. `remotebox --help` has the rest.",
+      "Run a bash command on one of the user's Linux machines. Every command is a job whose output goes to the file at logPath, so read that for a background job or for long output. Move files with `remotebox share <file>` and `remotebox receive <path>`. `remotebox --help` has the rest.",
     input: object({
       node: string({
         minLength: 1,
         description:
-          "Machine to run on. Leave it out for the default one. An unknown name fails with the names there are.",
-      }).optional(),
+          "Machine to run on, by its name from nodes.list.",
+      }),
       command: string({
         minLength: 1,
         description: "Bash command to execute via `bash -lc`.",
       }),
       cwd: string({
         minLength: 1,
-        description: "Optional working directory on the machine (defaults to $HOME).",
-      }).optional(),
-      waitMs: number({
+        description: "Folder to run it in, as an absolute path. nodes.list has each machine's home folder.",
+      }),
+      mode: string({
         description:
-          "Milliseconds to wait for the command (default 15000, max 60000). 0 returns at once with a running job.",
+          '"foreground" waits for the command to end, and needs timeout and onTimeout. "background" returns at once with a running job, for servers and long work, and takes neither.',
+      }),
+      timeout: number({
+        description:
+          "Seconds to wait in the foreground, 1 to 60. The reply's timedOut says whether it ran out.",
+      }).optional(),
+      onTimeout: string({
+        description:
+          'What happens when timeout runs out: "kill" stops the command, "keep_running" leaves it as a background job.',
       }).optional(),
       interactive: boolean({
         description:
@@ -109,7 +129,7 @@ const execTool = mutation(
     approval: approveShellExec,
   },
   async (ctx: MCtx, { node, ...body }) => {
-    const response = await ctx.fetch(nodeUrl(node, "/exec"), {
+    const response = await ctx.fetch(`${REMOTEBOX_URL}/nodes/${encodeURIComponent(node)}/exec`, {
       method: "POST",
       headers: {
         ...ctx.user.accounts.remotebox.headers(),
@@ -129,6 +149,15 @@ const execTool = mutation(
 
 export default defineApp(requirements, {
   tools: router({
+    nodes: router(
+      {
+        list: listTool,
+      },
+      {
+        title: "Remotebox Machines",
+        description: "Your personal Linux machines.",
+      },
+    ),
     shell: router(
       {
         exec: execTool,

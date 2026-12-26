@@ -38,7 +38,7 @@ export const DeviceApiLive = (env: Env) =>
             start: Effect.fn(function* ({ payload }) {
               // Each start writes to D1, whose free daily writes the whole account shares.
               yield* checkLimit(env.START_LIMIT);
-              const codes = yield* enrollment.start(payload.node);
+              const codes = yield* enrollment.start(payload);
               const origin = yield* publicOrigin;
               return {
                 ...codes,

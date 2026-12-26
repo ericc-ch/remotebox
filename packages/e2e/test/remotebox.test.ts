@@ -16,9 +16,9 @@ import { Machines, runtime, Stage } from "./stage.ts";
 // binary, and the approvals use the owner's own login. The tests build on each
 // other, in order.
 
-/** The stage's default node, so calls that name no node reach it too. */
 const NODE = "devbox";
 const OTHER_NODE = "e2e-other";
+const PORT = 4891;
 const FILE_BYTES = 20_000_000;
 
 type Services = ManagedRuntime.ManagedRuntime.Services<typeof runtime>;
@@ -35,6 +35,8 @@ const Snapshot = Schema.Struct({
   jobId: Schema.String,
   status: Schema.String,
   output: Schema.String,
+  logPath: Schema.String,
+  timedOut: Schema.Boolean,
 });
 
 const page = Effect.fn("page")(function* (path: string) {
@@ -57,11 +59,30 @@ const submit = Effect.fn("submit")(function* (
   return { status: response.status, body: yield* response.text };
 });
 
-const exec = Effect.fn("exec")(function* (path: string, command: string) {
+const execRaw = Effect.fn("execRaw")(function* (body: object) {
   const { owner } = yield* Stage;
-  return yield* HttpClientRequest.post(path).pipe(
-    HttpClientRequest.bodyJsonUnsafe({ command }),
+  return yield* HttpClientRequest.post(`/nodes/${NODE}/exec`).pipe(
+    HttpClientRequest.bodyJsonUnsafe(body),
     owner.execute,
+  );
+});
+
+const exec = Effect.fn("exec")(function* (command: string, options: object = {}) {
+  return yield* execRaw({
+    command,
+    cwd: "/tmp",
+    mode: "foreground",
+    timeout: 30,
+    onTimeout: "kill",
+    ...options,
+  }).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(Snapshot)),
+  );
+});
+
+const startJob = Effect.fn("startJob")(function* (command: string) {
+  return yield* execRaw({ command, cwd: "/tmp", mode: "background" }).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(Snapshot)),
   );
@@ -117,18 +138,88 @@ test("a new machine connects after the owner approves its code", () =>
     }),
   ));
 
-test("the owner can run commands, by name and by default", () =>
+test("the owner can run commands on a machine they name", () =>
   run(
     Effect.gen(function* () {
       const { owner } = yield* Stage;
-      expect((yield* exec(`/nodes/${NODE}/exec`, "hostname")).output).toBe("first\n");
-      expect((yield* exec("/exec", "hostname")).output).toBe("first\n");
-      const environment = (yield* exec("/exec", "env")).output;
-      expect(environment).not.toContain("TUNNEL_TOKEN");
+      expect((yield* exec("hostname; pwd")).output).toBe("first\n/tmp\n");
+      expect((yield* exec("env")).output).not.toContain("TUNNEL_TOKEN");
+      expect((yield* owner.post("/exec")).status).toBe(404);
 
       const unknown = yield* owner.get("/nodes/nope/health");
       expect(unknown.status).toBe(404);
       expect(yield* unknown.text).toContain(NODE);
+    }),
+  ));
+
+test("a request that leaves something out is refused, and told what", () =>
+  run(
+    Effect.gen(function* () {
+      const base = { command: "touch /tmp/ran", cwd: "/tmp" };
+      const foreground = { ...base, mode: "foreground", onTimeout: "kill" };
+      const refusals: ReadonlyArray<readonly [object, string]> = [
+        [base, "mode"],
+        [foreground, "timeout"],
+        [{ ...foreground, timeout: 5, onTimeout: "wait" }, "keep_running"],
+        [{ ...foreground, timeout: 300 }, "1 to 60"],
+        [{ ...base, mode: "background", timeout: 5 }, "timeout"],
+        [{ ...base, mode: "background", cwd: "~" }, "absolute path"],
+        [{ command: base.command, mode: "background" }, "cwd"],
+      ];
+      for (const [body, reason] of refusals) {
+        const response = yield* execRaw(body);
+        expect(response.status).toBe(400);
+        expect(yield* response.text).toContain(reason);
+      }
+      expect(yield* machine.run("ls /tmp/ran 2>&1 || true")).toContain("No such file");
+    }),
+  ));
+
+test("a timeout kills the command or leaves it running, as asked", () =>
+  run(
+    Effect.gen(function* () {
+      const command = "echo started; sleep 300";
+      const [killed, kept] = yield* Effect.all(
+        [
+          exec(command, { timeout: 2, onTimeout: "kill" }),
+          exec(command, { timeout: 2, onTimeout: "keep_running" }),
+        ],
+        { concurrency: 2 },
+      );
+      expect(killed).toMatchObject({ status: "exited", timedOut: true, output: "started\n" });
+      expect(kept).toMatchObject({ status: "running", timedOut: true, output: "started\n" });
+      const running = yield* machine.run("remotebox job list --running");
+      expect(running).toContain(kept.jobId);
+      expect(running).not.toContain(killed.jobId);
+      expect(yield* machine.run(`remotebox job kill ${kept.jobId}`)).toContain("exited SIGTERM");
+
+      // It holds even when the caller doesn't wait for it.
+      const left = yield* exec("sleep 301", { timeout: 4 }).pipe(Effect.timeoutOption("2 seconds"));
+      expect(left._tag).toBe("None");
+      expect(yield* machine.run("remotebox job list --running")).toContain("sleep 301");
+      yield* Effect.sleep("4 seconds");
+      expect(yield* machine.run("remotebox job list --running 2>&1")).not.toContain("sleep 301");
+      expect(yield* machine.run("remotebox job list")).toContain(killed.jobId);
+    }),
+  ));
+
+test("a job's output is read from its log, which keeps the newest part", () =>
+  run(
+    Effect.gen(function* () {
+      const job = yield* startJob("echo ready; sleep 300");
+      expect(job).toMatchObject({ status: "running", timedOut: false });
+      const waitForLine = `timeout 5 grep -q ready <(tail -f ${job.logPath}) && echo yes`;
+      expect(yield* machine.run(waitForLine)).toBe("yes");
+      yield* machine.run(`remotebox job kill ${job.jobId}`);
+
+      // 1.9 MB, and the machines keep 1 MB in a log.
+      const { logPath } = yield* exec("seq 1 270000; echo END");
+      expect(yield* machine.run(`tail -n 1 ${logPath}`)).toBe("END");
+      expect(yield* machine.run(`head -n 1 ${logPath}`)).toContain(`${logPath}.1`);
+      // Together the two files still have every line.
+      expect(
+        yield* machine.run(`cat ${logPath}.1 ${logPath} | grep -v remotebox | sort -un | grep -c .`),
+      ).toBe("270001");
     }),
   ));
 
@@ -203,29 +294,32 @@ test("files go both ways intact, and each link works once", () =>
     }),
   ));
 
-test("the router's address is needed once, then remembered", () =>
+test("the commands assume nothing", () =>
   run(
     Effect.gen(function* () {
       const { url } = yield* Stage;
-      expect(
-        yield* machine.run("XDG_CONFIG_HOME=/tmp/none remotebox login 2>&1 || true"),
-      ).toEndWith("Which router? Pass its address, such as --url https://remotebox.example.com");
-      expect(
-        yield* machine.run(`timeout 5 remotebox login --name ${OTHER_NODE} 2>&1 || true`),
-      ).toContain(`${url}/enroll?code=`);
+      const answers = {
+        "remotebox": "SUBCOMMANDS",
+        "remotebox login": "--url",
+        [`remotebox login --url ${url}`]: "--name",
+        [`remotebox login --url ${url} --name ${OTHER_NODE}`]: `already added as "${NODE}"`,
+        "remotebox daemon": "--download-cloudflared",
+        "remotebox daemon --download-cloudflared": "already running",
+        "XDG_CONFIG_HOME=/tmp/none remotebox daemon --download-cloudflared": "not added yet",
+        "remotebox share /usr/bin/env --ttl 900": "300",
+      };
+      for (const [command, answer] of Object.entries(answers)) {
+        expect(yield* machine.run(`${command} 2>&1 || true`)).toContain(answer);
+      }
     }),
   ));
 
 test("a job survives cloudflared crashing", () =>
   run(
     Effect.gen(function* () {
-      const { jobId } = yield* HttpClientRequest.post("/exec").pipe(
-        HttpClientRequest.bodyJsonUnsafe({ command: "sleep 300", waitMs: 0 }),
-        (yield* Stage).owner.execute,
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(Snapshot)),
-      );
+      const { jobId } = yield* startJob("sleep 300");
       yield* machine.crashCloudflared;
-      const { output } = yield* exec("/exec", "remotebox jobs").pipe(
+      const { output } = yield* exec("remotebox job list").pipe(
         Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
       );
       expect(output).toContain(`${jobId}  running`);
@@ -237,7 +331,7 @@ test("an approval finishes when the browser leaves, and its config is given once
     Effect.gen(function* () {
       const client = yield* device;
       const { deviceCode, userCode } = yield* client.start({
-        payload: { node: OTHER_NODE },
+        payload: { node: OTHER_NODE, port: PORT },
       });
       const poll = client.poll({ payload: { deviceCode } });
       expect(yield* poll).toEqual({ status: "pending" });
@@ -267,7 +361,7 @@ test("a denied code is closed", () =>
     Effect.gen(function* () {
       const client = yield* device;
       const { deviceCode, userCode } = yield* client.start({
-        payload: { node: OTHER_NODE },
+        payload: { node: OTHER_NODE, port: PORT },
       });
       yield* submit("deny", { code: userCode });
       expect(yield* client.poll({ payload: { deviceCode } })).toEqual({
@@ -282,12 +376,12 @@ test("enrolling a taken name moves it to the new machine", () =>
     Effect.gen(function* () {
       const second = yield* Machines.use(({ start }) => start("second", NODE));
       const code = yield* second.userCode;
-      expect(yield* page(`/enroll?code=${code}`)).toContain("already enrolled");
+      expect(yield* page(`/enroll?code=${code}`)).toContain("already added");
       expect((yield* submit("approve", { code })).status).toBe(200);
       yield* second.waitUntilConnected;
-      expect((yield* exec("/exec", "hostname")).output).toBe("second\n");
+      expect((yield* exec("hostname")).output).toBe("second\n");
       expect(yield* machine.canReconnect).toBe(false);
-      expect((yield* exec("/exec", "hostname")).output).toBe("second\n");
+      expect((yield* exec("hostname")).output).toBe("second\n");
       machine = second;
     }),
   ));
@@ -309,7 +403,7 @@ test("a connected machine can be removed on the page", () =>
       yield* third.waitUntilConnected;
       expect(yield* page(`/enroll/remove?node=${NODE}`)).toContain(`Remove ${NODE}?`);
       yield* submit("remove", { node: NODE });
-      expect(yield* page("/enroll")).toContain("None enrolled");
+      expect(yield* page("/enroll")).toContain("None added yet");
       expect(yield* third.canReconnect).toBe(false);
     }),
   ));
@@ -320,7 +414,7 @@ test("bad names are refused, and guessing is slowed down", () =>
       const client = yield* device;
       const attempts = yield* Effect.forEach(
         ["-a", "a-", "A", "a.b", "a/b", "a".repeat(64), "", "<b>", "a b", "é", "a_", "_a"],
-        (node) => client.start({ payload: { node } }).pipe(Effect.flip),
+        (node) => client.start({ payload: { node, port: PORT } }).pipe(Effect.flip),
       );
       const tags = new Set(attempts.map(({ _tag }) => _tag));
       expect([...tags].toSorted()).toEqual(["InvalidNodeName", "TooManyRequests"]);

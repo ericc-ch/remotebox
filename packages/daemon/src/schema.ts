@@ -7,14 +7,40 @@ export type JobId = typeof JobId.Type;
 export const KillSignal = Schema.Literals(["SIGTERM", "SIGKILL", "SIGINT"]);
 export type KillSignal = typeof KillSignal.Type;
 
-export const ExecRequest = Schema.Struct({
+/** Seconds. Cloudflare gives up on a request that stays silent much longer. */
+const MAX_TIMEOUT = 60;
+
+const ExecFields = {
   command: Schema.NonEmptyString,
-  cwd: Schema.optional(Schema.NonEmptyString),
-  waitMs: Schema.optional(
-    Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))),
+  cwd: Schema.String.check(
+    Schema.isStartingWith("/", { message: "cwd must be an absolute path" }),
   ),
   interactive: Schema.optional(Schema.Boolean),
+};
+
+export const ForegroundRequest = Schema.Struct({
+  ...ExecFields,
+  mode: Schema.Literal("foreground"),
+  timeout: Schema.Int.check(
+    Schema.isBetween(
+      { minimum: 1, maximum: MAX_TIMEOUT },
+      {
+        message: `timeout is in seconds, 1 to ${MAX_TIMEOUT}. Use mode "background" for longer work`,
+      },
+    ),
+  ),
+  onTimeout: Schema.Literals(["kill", "keep_running"]),
 });
+
+/** Has no timeout, and refuses one rather than ignoring it. */
+export const BackgroundRequest = Schema.Struct({
+  ...ExecFields,
+  mode: Schema.Literal("background"),
+  timeout: Schema.optional(Schema.Never),
+  onTimeout: Schema.optional(Schema.Never),
+});
+
+export const ExecRequest = Schema.Union([ForegroundRequest, BackgroundRequest]);
 export type ExecRequest = typeof ExecRequest.Type;
 
 export const JobSummary = Schema.Struct({
@@ -38,15 +64,16 @@ export const JobSnapshot = Schema.Struct({
 });
 export type JobSnapshot = typeof JobSnapshot.Type;
 
+export const ExecResponse = Schema.Struct({
+  ...JobSnapshot.fields,
+  /** Whether `timeout` ran out, so `onTimeout` applied. */
+  timedOut: Schema.Boolean,
+});
+export type ExecResponse = typeof ExecResponse.Type;
+
 export const JobActionRequest = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("status"),
-  }),
-  Schema.Struct({
-    action: Schema.Literal("tail"),
-    maxBytes: Schema.optional(
-      Schema.Int.pipe(Schema.check(Schema.isGreaterThan(0))),
-    ),
   }),
   Schema.Struct({
     action: Schema.Literal("stdin"),
@@ -57,7 +84,7 @@ export const JobActionRequest = Schema.Union([
   }),
   Schema.Struct({
     action: Schema.Literal("kill"),
-    signal: Schema.optional(KillSignal),
+    signal: KillSignal,
   }),
 ]);
 export type JobActionRequest = typeof JobActionRequest.Type;
@@ -67,18 +94,20 @@ export const JobListResponse = Schema.Struct({
 });
 export type JobListResponse = typeof JobListResponse.Type;
 
-export const TtlSeconds = Schema.Int.check(Schema.isGreaterThanOrEqualTo(5));
+export const TtlSeconds = Schema.Int.check(
+  Schema.isBetween({ minimum: 5, maximum: 300 }),
+);
 
 export const ShareRequest = Schema.Struct({
   path: Schema.NonEmptyString,
-  ttlSeconds: Schema.optional(TtlSeconds),
+  ttlSeconds: TtlSeconds,
 });
 export type ShareRequest = typeof ShareRequest.Type;
 
 export const ReceiveRequest = Schema.Struct({
   path: Schema.NonEmptyString,
-  ttlSeconds: Schema.optional(TtlSeconds),
-  overwrite: Schema.optional(Schema.Boolean),
+  ttlSeconds: TtlSeconds,
+  overwrite: Schema.Boolean,
 });
 export type ReceiveRequest = typeof ReceiveRequest.Type;
 
@@ -126,7 +155,7 @@ export class JobNotFound extends Schema.TaggedError<JobNotFound, { readonly bran
   }
 
   override get message() {
-    return `No job ${this.jobId}. List jobs with: remotebox jobs --all`;
+    return `No job ${this.jobId}. List jobs with: remotebox job list`;
   }
 }
 

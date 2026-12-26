@@ -8,9 +8,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Cloudflare } from "./cloudflare.ts";
 import { RouterConfig } from "./config.ts";
-import { type Node, Registry } from "./registry.ts";
+import { type Claimed, type Node, Registry } from "./registry.ts";
 
-/** The same rules as a hostname, which is the default name. */
+/** The same rules as a hostname. */
 const NODE_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 /** No vowels, so codes don't spell words, and nothing that reads like something else. */
 const CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
@@ -48,14 +48,17 @@ export class Enrollment extends Context.Service<Enrollment>()(
         ),
       );
 
-      const start = Effect.fn("Enrollment.start")(function* (node: string) {
+      const start = Effect.fn("Enrollment.start")(function* ({
+        node,
+        port,
+      }: Claimed) {
         if (!NODE_NAME.test(node)) {
           return yield* new InvalidNodeName({ node });
         }
         const deviceCode = Hex.encode(yield* random.randomBytes(32));
         const userCode = yield* makeUserCode;
         const deviceHash = yield* hash(deviceCode);
-        yield* registry.open({ deviceHash, userCode, node });
+        yield* registry.open({ deviceHash, userCode, node, port });
         return { deviceCode, userCode };
       });
 
@@ -63,14 +66,14 @@ export class Enrollment extends Context.Service<Enrollment>()(
         const deviceHash = yield* hash(deviceCode);
         const found = yield* registry.findByDevice(deviceHash);
         if (Option.isNone(found)) return { status: "closed" } as const;
-        const { node, status, tunnelId } = found.value;
+        const { node, port, status, tunnelId } = found.value;
         if (status !== "approved") return { status: "pending" } as const;
         if (tunnelId === null) return { status: "closed" } as const;
 
         // Fetched before it is claimed, so a failed call to Cloudflare can be retried.
         const tunnelToken = yield* cloudflare.getTunnelToken(tunnelId);
         return (yield* registry.claimPickup(deviceHash))
-          ? ({ status: "approved", node, tunnelToken, access } as const)
+          ? ({ status: "approved", node, port, tunnelToken, access } as const)
           : ({ status: "closed" } as const);
       });
 
@@ -79,11 +82,11 @@ export class Enrollment extends Context.Service<Enrollment>()(
        * the old tunnel's token, so that tunnel is deleted.
        */
       const provision = Effect.fn("Enrollment.provision")(function* (
-        name: string,
+        { node: name, port }: Claimed,
         userCode: string,
       ) {
         const previous = yield* registry.findNode(name);
-        const tunnelId = yield* cloudflare.createTunnel(name);
+        const tunnelId = yield* cloudflare.createTunnel(name, port);
         yield* Effect.gen(function* () {
           const tokenHash = yield* hash(
             yield* cloudflare.getTunnelToken(tunnelId),
@@ -114,11 +117,10 @@ export class Enrollment extends Context.Service<Enrollment>()(
       ) {
         const claimed = yield* registry.claimApproval(userCode);
         if (Option.isNone(claimed)) return Option.none<string>();
-        const { node } = claimed.value;
-        yield* provision(node, userCode).pipe(
+        yield* provision(claimed.value, userCode).pipe(
           Effect.onError(() => registry.releaseApproval(userCode)),
         );
-        return Option.some(node);
+        return Option.some(claimed.value.node);
       });
 
       const remove = Effect.fn("Enrollment.remove")(function* (node: Node) {

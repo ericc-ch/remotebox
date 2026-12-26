@@ -10,8 +10,6 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { RouterConfig } from "./config.ts";
 
-const DAEMON_SERVICE = "http://127.0.0.1:4891";
-
 export class CloudflareError extends Schema.TaggedError<CloudflareError, { readonly brand: unique symbol }>()(
   "CloudflareError",
   { action: Schema.String, cause: Schema.Defect() },
@@ -68,6 +66,7 @@ export class Cloudflare extends Context.Service<Cloudflare>()(
       /** With its own hostname, which leads to the daemon. */
       const createTunnel = Effect.fn("Cloudflare.createTunnel")(function* (
         node: string,
+        port: number,
       ) {
         // Tunnel names are unique, and a replaced node briefly has two.
         const suffix = (yield* random.uuidV4()).slice(0, 8);
@@ -83,7 +82,7 @@ export class Cloudflare extends Context.Service<Cloudflare>()(
           tunnelId,
           config: {
             ingress: [
-              { hostname, service: DAEMON_SERVICE },
+              { hostname, service: `http://127.0.0.1:${port}` },
               { service: "http_status:404" },
             ],
           },

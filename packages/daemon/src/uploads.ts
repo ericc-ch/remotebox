@@ -59,7 +59,7 @@ export class UploadStore extends Context.Service<UploadStore>()(
             });
           }
 
-          const overwrite = request.overwrite ?? false;
+          const { overwrite } = request;
           if (yield* fs.exists(path)) {
             const existing = yield* fs.realPath(path);
             yield* checkAllowed(existing);
@@ -75,15 +75,12 @@ export class UploadStore extends Context.Service<UploadStore>()(
             }
           }
 
-          const ttlSeconds = Math.min(
-            request.ttlSeconds ?? config.defaultUploadTtlSeconds,
-            config.maxUploadTtlSeconds,
-          );
+          const { ttlSeconds } = request;
           const token = yield* links.mint(
             { path, overwrite },
             Duration.seconds(ttlSeconds),
           );
-          return { token, path, maxBytes: config.maxUploadBytes, ttlSeconds };
+          return { token, path, maxBytes: config.maxFileBytes, ttlSeconds };
         },
         Effect.catchTag(
           "PlatformError",
@@ -112,7 +109,7 @@ export const UploadRouteLive = HttpRouter.add(
     const upload = yield* uploads.take(token);
     if (Option.isNone(upload)) return emptyResponse(404);
 
-    const { maxUploadBytes } = yield* DaemonConfig;
+    const { maxFileBytes } = yield* DaemonConfig;
     const { path, overwrite } = upload.value;
     const fs = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
@@ -123,14 +120,14 @@ export const UploadRouteLive = HttpRouter.add(
         Option.flatMap(decodeContentLength),
         Option.getOrElse(() => 0),
       );
-      if (declaredLength > maxUploadBytes) return yield* new UploadTooLarge();
+      if (declaredLength > maxFileBytes) return yield* new UploadTooLarge();
 
       const tmpFile = yield* fs.makeTempFileScoped({
         directory: pathService.dirname(path),
         prefix: ".remotebox-ul-",
       });
       yield* request.stream.pipe(
-        Stream.limitBytes(ByteSize.bytes(maxUploadBytes), () =>
+        Stream.limitBytes(ByteSize.bytes(maxFileBytes), () =>
           Stream.fail<HttpServerError | UploadTooLarge>(new UploadTooLarge()),
         ),
         Stream.run(fs.sink(tmpFile)),
