@@ -93,7 +93,7 @@ const listTool = query(
 const execTool = mutation(
   {
     description:
-      "Run a bash command on one of the user's Linux machines. Every command is a job whose output goes to the file at logPath, so read that for a background job or for long output. Move files with `remotebox share <file>` and `remotebox receive <path>`. `remotebox --help` has the rest.",
+      "Run a bash command on one of the user's Linux machines. For more capabilities such as background jobs, interactive stdin, long output logs, and moving files, read the remotebox skill.",
     input: object({
       node: string({
         minLength: 1,
@@ -155,7 +155,7 @@ export default defineApp(requirements, {
       },
       {
         title: "Remotebox Machines",
-        description: "Your personal Linux machines.",
+        description: "The user's registered Linux machines.",
       },
     ),
     shell: router(
@@ -165,7 +165,7 @@ export default defineApp(requirements, {
       {
         title: "Remotebox Shell",
         description:
-          "A bash shell on your personal Linux machines.",
+          "A bash shell on the user's Linux machines.",
       },
     ),
   }),

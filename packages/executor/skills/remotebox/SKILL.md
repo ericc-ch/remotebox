@@ -1,13 +1,36 @@
 ---
 name: remotebox
-description: How to use Remotebox, a bash shell (shell.exec) on the user's own Linux machines, to run commands, move files and look at images there.
+description: How to use Remotebox, a bash shell (shell.exec) on the user's registered Linux machines, to run commands, manage background jobs, send interactive input, and move files.
 ---
 
-`nodes.list` gives the machines and their home folders. `shell.exec` runs bash on the one you name, in the folder you name. Files and jobs are a command you run through it: `remotebox --help`, and `--help` on each subcommand, has the options and examples.
+Use `nodes.list` to see the user's registered Linux machines, whether each is online, its home folder, and active job count. Use `shell.exec` to run `bash -lc` commands on a chosen `node` in an absolute `cwd`.
 
-- **A command that ends soon:** `mode: "foreground"` with `timeoutMs`, at most 60000. `onTimeout: "kill"` stops it when time runs out, and `"keep_running"` leaves it as a job.
-- **A server or long build:** `mode: "background"` returns at once. Read its output from the file at `logPath`, such as `tail -n 50 <logPath>`, and see if it is done with `remotebox job status <jobId>`. Don't use `&`: a process left behind can be stopped when the command ends.
-- **Long output:** the reply keeps the last 32 KB. The rest is in the file at `logPath`. A log that fills up carries on in the same file, and moves the older part to `<logPath>.1`.
-- **To see an image or any other file:** `remotebox share <file>`, download the link to your own machine and open it there.
-- **To send a file:** `remotebox receive <path>`, then upload to the link from your own machine.
-- **Destructive commands:** get the user's yes first. Some connections approve every call by themselves, so don't count on a prompt.
+## Core capabilities
+
+- **Foreground commands:** Set `mode: "foreground"` with `timeoutMs` (1000 to 60000). Use `onTimeout: "kill"` to stop the command when time runs out, or `onTimeout: "keep_running"` to leave it running as a background job.
+- **Background jobs:** Set `mode: "background"` for servers, watchers, or long builds (omit `timeoutMs` and `onTimeout`). It returns immediately with a `jobId` and `logPath`. Avoid trailing `&`; a detached process can be stopped when the command ends.
+- **Long output and logs:** Every command is a job whose full output goes to `logPath`. Replies keep only the last 32 KB (`truncated: true` when cut). Read earlier or streaming output with `tail`, `grep`, or `cat` on `logPath`. When a log fills up, it rotates the older part to `<logPath>.1`.
+- **Job management:** Use `remotebox job list [--running]`, `remotebox job status <jobId>`, `remotebox job input <jobId> <text>` (with `--no-newline` if needed), `remotebox job eof <jobId>`, and `remotebox job kill <jobId> [--signal SIGTERM|SIGINT|SIGKILL]`. For interactive prompts, start the job with `interactive: true`.
+- **Downloading files from a machine:** Run `remotebox share <file>` (optional `--ttl 5..300`, default 60s) to print a one-time download URL to stdout and details to stderr. Hidden files and system folders are refused, so copy them to a visible path first.
+- **Uploading files to a machine:** Run `remotebox receive <path>` (optional `--overwrite`, `--ttl 5..300`) to print a one-time upload URL to stdout. The target folder must already exist.
+- **Destructive commands:** Ask the user before running destructive commands. Some connections auto-approve every call, so do not rely on a prompt.
+
+## Example workflows
+
+- **Run a build and inspect logs:**
+  1. Start with `shell.exec`: `mode: "background"`, `command: "npm run build"`.
+  2. Check progress with `shell.exec`: `remotebox job status <jobId>` and `tail -n 50 <logPath>`.
+  3. If it hangs, stop it with `remotebox job kill <jobId>`.
+- **Inspect an image or grab an artifact:**
+  1. On the machine: `remotebox share shot.png` (or `--ttl 300` for larger downloads).
+  2. From your own environment: `curl -o shot.png "<url>"`.
+- **Send a file to the machine:**
+  1. On the machine: `remotebox receive ~/Downloads/data.csv` (add `--overwrite` to replace an existing file).
+  2. From your own environment: `curl -T data.csv "<url>"`.
+- **Drive an interactive CLI prompt:**
+  1. Start with `shell.exec`: `interactive: true`, `mode: "background"`, `command: "<cli>"`.
+  2. Read the prompt from `logPath`, send input with `remotebox job input <jobId> "yes"`, then close stdin with `remotebox job eof <jobId>` if needed.
+
+## Full reference
+
+Run `remotebox --help` for top-level commands, or `--help` on any subcommand (such as `remotebox share --help`, `remotebox receive --help`, and `remotebox job --help`) for exact flags and examples.
