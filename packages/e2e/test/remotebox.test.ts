@@ -152,27 +152,70 @@ test("the owner can run commands on a machine they name", () =>
     }),
   ));
 
-test("a request that leaves something out is refused, and told what", () =>
+test("exec fills in forgiving defaults and expands ~", () =>
   run(
     Effect.gen(function* () {
-      const base = { command: "touch /tmp/ran", cwd: "/tmp" };
-      const foreground = { ...base, mode: "foreground", onTimeout: "kill" };
+      const home = yield* machine.run('printf %s "$HOME"');
+      const snapshot = (body: object) =>
+        execRaw(body).pipe(
+          Effect.flatMap(HttpClientResponse.filterStatusOk),
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(Snapshot)),
+        );
+
+      const defaults = yield* snapshot({ command: "pwd" });
+      expect(defaults).toMatchObject({
+        status: "exited",
+        output: `${home}\n`,
+        timedOut: false,
+      });
+
+      expect((yield* exec("pwd", { cwd: "~" })).output).toBe(`${home}\n`);
+      yield* machine.run("mkdir -p ~/rb-home-test");
+      expect((yield* exec("pwd", { cwd: "~/rb-home-test" })).output).toBe(
+        `${home}/rb-home-test\n`,
+      );
+
+      // Out-of-range timeouts are clamped, not refused: 60 is raised to 1000,
+      // so a 500ms command finishes, and 300000 is accepted.
+      const slow = yield* exec("sleep 0.5; echo done", { timeoutMs: 60 });
+      expect(slow).toMatchObject({ output: "done\n", timedOut: false });
+      expect((yield* exec("echo clamped", { timeoutMs: 300_000 })).output).toBe(
+        "clamped\n",
+      );
+
+      // Default mode is foreground and default onTimeout is kill.
+      const killed = yield* snapshot({
+        command: "echo started; sleep 300",
+        timeoutMs: 2000,
+      });
+      expect(killed).toMatchObject({
+        status: "exited",
+        output: "started\n",
+        timedOut: true,
+      });
+
+      // Background ignores timeoutMs and onTimeout instead of refusing them.
+      const background = yield* snapshot({
+        command: "sleep 300",
+        mode: "background",
+        timeoutMs: 60,
+        onTimeout: "wait",
+      });
+      expect(background).toMatchObject({ status: "running", timedOut: false });
+      yield* machine.run(`remotebox job kill ${background.jobId}`);
+
       const refusals: ReadonlyArray<readonly [object, string]> = [
-        [base, "mode"],
-        [foreground, "timeoutMs"],
-        [{ ...foreground, timeoutMs: 5000, onTimeout: "wait" }, "keep_running"],
-        [{ ...foreground, timeoutMs: 60 }, "1000 to 60000"],
-        [{ ...foreground, timeoutMs: 300_000 }, "1000 to 60000"],
-        [{ ...base, mode: "background", timeoutMs: 5000 }, "timeoutMs"],
-        [{ ...base, mode: "background", cwd: "~" }, "absolute path"],
-        [{ command: base.command, mode: "background" }, "cwd"],
+        [{ command: "touch /tmp/ran", onTimeout: "wait" }, "keep_running"],
+        [{ command: "touch /tmp/ran", cwd: "relative" }, "absolute path"],
       ];
       for (const [body, reason] of refusals) {
         const response = yield* execRaw(body);
         expect(response.status).toBe(400);
         expect(yield* response.text).toContain(reason);
       }
-      expect(yield* machine.run("ls /tmp/ran 2>&1 || true")).toContain("No such file");
+      expect(yield* machine.run("ls /tmp/ran 2>&1 || true")).toContain(
+        "No such file",
+      );
     }),
   ));
 

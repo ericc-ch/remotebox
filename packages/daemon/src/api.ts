@@ -22,7 +22,12 @@ class ExplainInvalid extends HttpApiMiddleware.Service<ExplainInvalid>()(
 ) {
   static readonly layer = HttpApiMiddleware.layerSchemaErrorTransform(
     this,
-    ({ cause }) => Effect.fail(new InvalidRequest({ message: cause.message })),
+    ({ cause }) =>
+      Effect.gen(function* () {
+        const error = new InvalidRequest({ message: cause.message });
+        yield* Effect.logWarning("InvalidRequest", { message: error.message });
+        return yield* error;
+      }),
   );
 }
 
@@ -49,7 +54,13 @@ const ShellGroupLive = HttpApiBuilder.group(
     handlers
       .handle("health", () => JobManager.use((jobs) => jobs.health()))
       .handle("exec", ({ payload }) =>
-        JobManager.use((jobs) => jobs.exec(payload)),
+        JobManager.use((jobs) => jobs.exec(payload)).pipe(
+          Effect.tapError((error) =>
+            error._tag === "InvalidRequest"
+              ? Effect.logWarning("InvalidRequest", { message: error.message })
+              : Effect.void,
+          ),
+        ),
       ),
 );
 

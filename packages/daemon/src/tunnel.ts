@@ -30,7 +30,7 @@ const SHA256: Partial<Record<NodeJS.Architecture, readonly [string, string]>> = 
   ],
 };
 
-const FIRST_RESTART = Duration.seconds(1);
+const FIRST_RESTART = Duration.seconds(2);
 const SLOWEST_RESTART = Duration.seconds(30);
 
 export class CloudflaredUnavailable extends Schema.TaggedError<CloudflaredUnavailable, { readonly brand: unique symbol }>()(
@@ -117,7 +117,10 @@ export class Tunnel extends Context.Service<Tunnel>()(
           ),
         );
         const status = yield* handle.exitStatus;
-        yield* Effect.logWarning("cloudflared stopped, restarting", status);
+        yield* Effect.logWarning(
+          "cloudflared stopped, restarting with backoff",
+          { status },
+        );
       }).pipe(
         Effect.scoped,
         Effect.catch((error) =>

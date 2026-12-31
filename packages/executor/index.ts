@@ -106,19 +106,20 @@ const execTool = mutation(
       }),
       cwd: string({
         minLength: 1,
-        description: "Folder to run it in, as an absolute path. nodes.list has each machine's home folder.",
-      }),
+        description:
+          "Folder to run it in. Defaults to the machine's home folder; a leading ~ or ~/ expands to the home folder.",
+      }).optional(),
       mode: string({
         description:
-          '"foreground" waits for the command to end, and needs timeoutMs and onTimeout. "background" returns at once with a running job, for servers and long work, and takes neither.',
-      }),
+          '"foreground" (default) waits for the command to end. "background" returns at once with a running job, for servers and long work; timeoutMs and onTimeout are ignored.',
+      }).optional(),
       timeoutMs: number({
         description:
-          "Milliseconds to wait in the foreground, 1000 to 60000. The reply's timedOut says whether it ran out.",
+          "Milliseconds to wait in the foreground. Defaults to 30000; values outside 1000 to 60000 are clamped to that range. The reply's timedOut says whether it ran out.",
       }).optional(),
       onTimeout: string({
         description:
-          'What happens when timeoutMs runs out: "kill" stops the command, "keep_running" leaves it as a background job.',
+          'What happens when timeoutMs runs out: "kill" (default) stops the command, "keep_running" leaves it as a background job.',
       }).optional(),
       interactive: boolean({
         description:

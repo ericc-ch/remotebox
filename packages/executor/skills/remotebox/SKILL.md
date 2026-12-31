@@ -3,12 +3,12 @@ name: remotebox
 description: How to use Remotebox, a bash shell (shell.exec) on the user's registered Linux machines, to run commands, manage background jobs, send interactive input, and move files.
 ---
 
-Use `nodes.list` to see the user's registered Linux machines, whether each is online, its home folder, and active job count. Use `shell.exec` to run `bash -lc` commands on a chosen `node` in an absolute `cwd`.
+Use `nodes.list` to see the user's registered Linux machines, whether each is online, its home folder, and active job count. Use `shell.exec` to run `bash -lc` commands on a chosen `node` in a `cwd` (defaults to the machine's home folder; a leading `~` or `~/` also expands to home).
 
 ## Core capabilities
 
-- **Foreground commands:** Set `mode: "foreground"` with `timeoutMs` (1000 to 60000). Use `onTimeout: "kill"` to stop the command when time runs out, or `onTimeout: "keep_running"` to leave it running as a background job.
-- **Background jobs:** Set `mode: "background"` for servers, watchers, or long builds (omit `timeoutMs` and `onTimeout`). It returns immediately with a `jobId` and `logPath`. Avoid trailing `&`; a detached process can be stopped when the command ends.
+- **Foreground commands:** This is the default `mode`. Set `timeoutMs` (default 30000; out-of-range values are clamped to 1000–60000). Use `onTimeout: "kill"` (default) to stop the command when time runs out, or `onTimeout: "keep_running"` to leave it running as a background job.
+- **Background jobs:** Set `mode: "background"` for servers, watchers, or long builds (`timeoutMs` and `onTimeout` are ignored if sent). It returns immediately with a `jobId` and `logPath`. Avoid trailing `&`; a detached process can be stopped when the command ends.
 - **Long output and logs:** Every command is a job whose full output goes to `logPath`. Replies keep only the last 32 KB (`truncated: true` when cut). Read earlier or streaming output with `tail`, `grep`, or `cat` on `logPath`. When a log fills up, it rotates the older part to `<logPath>.1`.
 - **Job management:** Use `remotebox job list [--running]`, `remotebox job status <jobId>`, `remotebox job input <jobId> <text>` (with `--no-newline` if needed), `remotebox job eof <jobId>`, and `remotebox job kill <jobId> [--signal SIGTERM|SIGINT|SIGKILL]`. For interactive prompts, start the job with `interactive: true`.
 - **Downloading files from a machine:** Run `remotebox share <file>` (optional `--ttl 5..300`, default 60s) to print a one-time download URL to stdout and details to stderr. Hidden files and system folders are refused, so copy them to a visible path first.

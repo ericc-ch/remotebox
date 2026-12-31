@@ -1,5 +1,7 @@
 [Unit]
 Description=Remotebox
+After=network-online.target
+Wants=network-online.target
 ConditionPathExists=%h/.config/remotebox/node.json
 
 [Service]

@@ -1,5 +1,8 @@
+import * as os from "node:os";
 import * as CliError from "effect/cli/CliError";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
 
 export const JobId = Schema.NonEmptyString.pipe(Schema.brand("JobId"));
 export type JobId = typeof JobId.Type;
@@ -11,35 +14,59 @@ export type KillSignal = typeof KillSignal.Type;
 const MIN_TIMEOUT_MS = 1_000;
 /** Cloudflare gives up on a request that stays silent much longer. */
 const MAX_TIMEOUT_MS = 60_000;
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+const expandHome = (cwd: string) =>
+  cwd === "~" || cwd.startsWith("~/")
+    ? `${os.homedir()}${cwd.slice(1)}`
+    : cwd;
+
+const Cwd = Schema.String.pipe(
+  Schema.decode({
+    decode: SchemaGetter.transform(expandHome),
+    encode: SchemaGetter.passthrough(),
+  }),
+  Schema.check(
+    Schema.isStartingWith("/", { message: "cwd must be an absolute path" }),
+  ),
+  Schema.withDecodingDefaultKey(Effect.sync(() => os.homedir())),
+);
+
+const OnTimeout = Schema.Literals(["kill", "keep_running"]);
+
+const TimeoutMs = Schema.Int.pipe(
+  Schema.decode({
+    decode: SchemaGetter.transform((ms) =>
+      Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, ms)),
+    ),
+    encode: SchemaGetter.passthrough(),
+  }),
+  Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_TIMEOUT_MS)),
+);
 
 const ExecFields = {
   command: Schema.NonEmptyString,
-  cwd: Schema.String.check(
-    Schema.isStartingWith("/", { message: "cwd must be an absolute path" }),
-  ),
+  cwd: Cwd,
   interactive: Schema.optional(Schema.Boolean),
 };
 
 export const ForegroundRequest = Schema.Struct({
   ...ExecFields,
-  mode: Schema.Literal("foreground"),
-  timeoutMs: Schema.Int.check(
-    Schema.isBetween(
-      { minimum: MIN_TIMEOUT_MS, maximum: MAX_TIMEOUT_MS },
-      {
-        message: `timeoutMs is in milliseconds, ${MIN_TIMEOUT_MS} to ${MAX_TIMEOUT_MS}. Use mode "background" for longer work`,
-      },
-    ),
+  mode: Schema.Literal("foreground").pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("foreground")),
   ),
-  onTimeout: Schema.Literals(["kill", "keep_running"]),
+  timeoutMs: TimeoutMs,
+  onTimeout: OnTimeout.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("kill")),
+  ),
 });
 
-/** Has no timeout, and refuses one rather than ignoring it. */
+/** Has no timeout; a timeout or onTimeout sent anyway is accepted and ignored. */
 export const BackgroundRequest = Schema.Struct({
   ...ExecFields,
   mode: Schema.Literal("background"),
-  timeoutMs: Schema.optional(Schema.Never),
-  onTimeout: Schema.optional(Schema.Never),
+  timeoutMs: Schema.optional(Schema.Unknown),
+  onTimeout: Schema.optional(Schema.Unknown),
 });
 
 export const ExecRequest = Schema.Union([ForegroundRequest, BackgroundRequest]);

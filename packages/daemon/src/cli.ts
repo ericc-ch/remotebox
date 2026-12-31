@@ -479,7 +479,7 @@ const daemon = Command.make(
         ? logDir.value
         : yield* directories.state("remotebox"),
     };
-    yield* Effect.logInfo(`Starting as ${node.value.node}`, config);
+    yield* Effect.logInfo(`Starting remotebox ${version} as ${node.value.node}`, config);
     return yield* Layer.launch(
       DaemonLive.pipe(
         Layer.provide(Layer.succeed(DaemonConfig, config)),

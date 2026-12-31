@@ -32,6 +32,9 @@ const JwksLive = Layer.unwrap(
     const { access } = yield* NodeConfig;
     return Jwks.layerRemote({
       url: `${access.issuer}/cdn-cgi/access/certs`,
+      timeToLive: "6 hours",
+      timeout: "15 seconds",
+      cooldown: "5 seconds",
     });
   }),
 ).pipe(
